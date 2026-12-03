@@ -92,7 +92,8 @@ encryption keys is `<name>-kek`, or the Secret you set in `secrets.kek.existingS
 
 Koinon v0.1.0-rc.36 removed the OpenShell driver. Agent Substrate is the only execution layer. There is
 no upgrade path from an install that runs on OpenShell (for example v0.1.0-rc.25): no migration moves its
-sandboxes, and the chart refuses its values. Reinstall on Substrate:
+sandboxes, and the chart refuses its values. Reinstall on Substrate. These steps follow the release notes,
+and no test runs them:
 
 1. Push or copy out the work that you need from the agents' homes and open tasks.
 2. Uninstall Koinon, OpenShell and Agent Sandbox.
@@ -206,19 +207,24 @@ The order matters because Helm runs the migration Job before it applies the new 
 upgrade with the old pods still up, they run against the new schema until the roll reaches them.
 So stop first.
 
-1. **Stop.** Scale agentd down first, so it drains, then the reconciler and the API:
+1. **Stop.** Scale agentd down first, so it drains, then the reconciler and the API, and last the MCP gateway
+   (it has a database login, so it must not run against the new schema):
 
    ```sh
    kubectl -n koinon scale deployment <name>-agentd --replicas=0
    kubectl -n koinon wait --for=delete pod -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=agentd --timeout=10m
    kubectl -n koinon scale deployment <name>-reconciler <name>-api --replicas=0
    kubectl -n koinon wait --for=delete pod -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component in (api,reconciler)' --timeout=5m
+   kubectl -n koinon scale deployment <name>-mcp-gateway --replicas=0
+   kubectl -n koinon wait --for=delete pod -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=mcp-gateway --timeout=5m
    ```
 
    If `wait` prints "no matching resources found", the pods were already gone.
 
    agentd drains for up to `agentd.drainDeadlineSeconds` (default 300) before its pods go. The
-   database (CloudNativePG or yours), koinon-gateway and Agent Substrate stay up.
+   database (CloudNativePG or yours), the model gateway and Agent Substrate stay up. `stop.yaml` cannot hold
+   the MCP gateway at zero (the chart needs at least 2 replicas of each gateway), so Helm brings it back
+   at step 2 or step 3.
 
 2. **Migrate.** Upgrade the release with every component at zero replicas. Save this as `stop.yaml`:
 

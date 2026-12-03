@@ -340,7 +340,7 @@ koinon-db-agentd koinon-bootstrap-admin helm.sh/resource-policy=keep`.
 
 ### From a release
 
-A release tag (for example `v0.1.0-rc.39`) publishes `api`, `reconciler`, `agentd`, `sandbox` (the
+A release tag (for example `v0.1.0-rc.39`) publishes `api`, `reconciler`, `agentd`, `gateway`, `sandbox` (the
 OpenCode harness image) and `sandbox-substrate` (its Substrate overlay, which sandboxes run) to
 `ghcr.io/stateracloud/koinon`, and the chart to
 `oci://ghcr.io/stateracloud/koinon/charts/koinon`, all at the version of the tag without the `v`. The
@@ -389,8 +389,8 @@ a tag, the same ones as `image.registry` and `image.tag` in `values.yaml`.
 pnpm -C web install --frozen-lockfile
 pnpm -C web build
 
-# 2. The three Koinon images: registry.example.com/koinon/api:v0.1.0, /reconciler and /agentd.
-for name in api reconciler agentd; do
+# 2. The four Koinon images: registry.example.com/koinon/api:v0.1.0, /reconciler, /agentd and /gateway.
+for name in api reconciler agentd gateway; do
   KO_DOCKER_REPO=registry.example.com/koinon/$name GOFLAGS=-tags=webui \
     ko build --bare --tags v0.1.0 ./cmd/koinon-$name
 done

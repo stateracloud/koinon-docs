@@ -62,8 +62,10 @@ The end-to-end test also pins the operator image to digest
 Postgres image (18.6) by digest in `values.yaml`.
 
 With an external Postgres, create one libpq URI per role in a Secret and name it in
-`postgres.external.secretName`. The roles are `migrate`, `api`, `reconciler` and `agentd`. The
-migrate role owns the schema. The other roles need only DML, except that the `api` login role must
+`postgres.external.secretName`. The roles are `migrate`, `api`, `reconciler`, `agentd` and `mcpgateway`
+(the login of koinon-gateway), and, while the gateway recipient key is on (the default), `gwkeyadmin` and
+`reseal`. The last three need group roles; see [the gateway key](/docs/operate/gateway/#the-gateway-key).
+The migrate role owns the schema. The other roles need only DML, except that the `api` login role must
 also be a member of a `koinon_install_audit_writer` group role, which is the only role that may write
 the install audit chain (ADR 0100). An administrator creates it once, before the first migration (the
 migrate role usually has no `CREATEROLE`; without the role the migrate Job fails before it migrates
@@ -140,7 +142,7 @@ of the harness image has not yet run in a real Substrate actor with recorded pro
 ## Koinon's images and chart
 
 Each release tag publishes the images and the chart to `ghcr.io/stateracloud/koinon`
-(`api`, `reconciler`, `agentd`, `sandbox` (the OpenCode harness image), `sandbox-substrate` (the harness
+(`api`, `reconciler`, `agentd`, `gateway`, `sandbox` (the OpenCode harness image), `sandbox-substrate` (the harness
 image with the Substrate guest parts, which sandboxes run), and the chart at
 `oci://ghcr.io/stateracloud/koinon/charts/koinon`). The published chart carries the digest of the
 `sandbox-substrate` image of its release. The packages are public and signed, so you pull them

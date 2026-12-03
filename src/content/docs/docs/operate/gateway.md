@@ -68,7 +68,7 @@ networkPolicy:
 ## Internal upstreams
 
 With `networkPolicy.enabled` (the default) the gateways can reach DNS, koinon-api and the public
-internet only. The private, shared, link-local and loopback ranges are carved out. A model provider
+internet only. In `cnpg` mode the MCP gateway can also reach Postgres on port 5432. The private, shared, link-local and loopback ranges are carved out. A model provider
 or an MCP server inside your network needs two values:
 
 - `egress.allowedInternalHosts`: the host, as written in the provider or server URL, with an optional
@@ -123,7 +123,8 @@ The backup of the key is in [Backup and restore](/docs/operate/backup-restore/).
 
 ## Upgrade from agentgateway
 
-Before you upgrade an install that ran agentgateway, do these steps. The source is the release notes
+Before you upgrade an install that ran agentgateway, do these steps. They follow the release notes, and no
+test runs them. The source is the release notes
 ([agentgateway is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#agentgateway-is-removed-1334),
 [the shared gateway token is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#the-shared-gateway-token-is-removed-1623),
 [Substrate needs koinon-gateway](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#substrate-needs-koinon-gateway-on-the-model-and-mcp-paths-1489)).
@@ -135,7 +136,7 @@ Before you upgrade an install that ran agentgateway, do these steps. The source 
    own pod.
 3. Give koinon-gateway its own Postgres login, a member of the group role `koinon_gateway` and of no
    other role. With `postgres.mode=external`, put its URI in the Secret under the key
-   `external.keys.mcpgateway` (default `mcpgateway-uri`). The render fails when the key is not set.
+   `postgres.external.keys.mcpgateway` (default `mcpgateway-uri`). The render fails when the key is not set.
 4. Make a wrapping key for the gateway recipient key, different from the KEK
    ([The gateway key](#the-gateway-key)).
    - OpenBao: a transit key (default `koinon-gateway`) and two roles, `gateway` and `keyAdmin`

@@ -6,7 +6,7 @@ tags: [registry, helm-chart]
 audience: [operator]
 ---
 
-Koinon runs a lot of images. Three are Koinon's own, and the rest come from other projects. An
+Koinon runs a lot of images. Four are Koinon's own, and the rest come from other projects. An
 air-gapped or locked-down cluster needs two things: credentials to pull from a private registry, and
 a way to pull everything through one internal registry. The chart has a value for each. The sandbox
 images are the exception: Agent Substrate's node agent (atelet) pulls them, through one image source

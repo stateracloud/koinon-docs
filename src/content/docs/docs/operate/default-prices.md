@@ -168,12 +168,13 @@ and the "source differs" mark), the in-app notice after an auto-apply, and the b
 
 ## Cost checks
 
-Koinon's cost counts for limits and reports. When the gateway reports a cost of its own in the usage
-record, Koinon keeps it beside its own cost;
-when they differ by more than 1% the price entry is flagged (`GET /admin/v1/prices/flagged`, or the Flagged requests list on the Prices page, which also shows
-usage that was missing, estimated output cut at the price's largest output, and prices that could not be used). A flag
-usually means the gateway's catalog is out of date (a price changed since the last reconcile) or the
-provider bills a bucket the entry does not price (an entry missing `cache_write`, for example).
+Koinon's cost counts for limits and reports. At v0.1.0-rc.39 koinon-gateway reports no cost of its own, so
+Koinon has nothing to compare its cost with, and no price entry is flagged for a difference from the gateway
+([stateracloud/koinon#1668](https://github.com/stateracloud/koinon/issues/1668)). A price entry is flagged
+when usage was missing, when the estimated output was cut at the price's largest output, or when the stored
+price could not be used. See them with `GET /admin/v1/prices/flagged`, or the Flagged requests list on the
+Prices page. A flag can also mean that the provider bills a bucket the entry does not price (an entry missing
+`cache_write`, for example).
 
 ## Estimates
 

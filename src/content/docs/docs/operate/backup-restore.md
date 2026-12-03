@@ -12,7 +12,7 @@ A Koinon install has five parts that must agree after a restore:
 | --- | --- | --- |
 | The database | Postgres: runs, tasks, the ledger, the `dbos` schema (pending workflows and schedules), and every stored credential as ciphertext | A lost volume, a bad upgrade, a dropped table |
 | The encryption keys | The Secret `koinon-kek` (or `secrets.kek.existingSecret`), or your KMS | A deleted namespace, a new cluster |
-| The gateway recipient key | The Secret `koinon-gateway-recipient-key` (private half; a KMS wraps it on `openbao` and `awskms`, and it is stored as it is on `local`). The database holds only the public keys. An install without `koinon-mcp-gateway` has no such Secret | A deleted namespace, a new cluster |
+| The gateway recipient key | The Secret `koinon-gateway-recipient-key` (private half; a KMS wraps it on `openbao` and `awskms`, and it is stored as it is on `local`). The database holds only the public keys. An install with `gateway.mcp.koinon.recipientKey.enabled: false` has no such Secret | A deleted namespace, a new cluster |
 | The install mark | The Secret `koinon-install-mark` (key `token`), made once by the chart's hook Job: its owner part is in the name of every Substrate atespace this install made, so a restored database next to it gets other names | A deleted namespace |
 | The checkpoint bucket | Your S3 bucket: the agents' homes | Nothing in this procedure touches it |
 
@@ -79,7 +79,7 @@ test -n "$fp"
 grep -q "fingerprint $fp" koinon-kek-backup.yaml || { echo "the backup does not hold the active key $fp" >&2; false; }
 ```
 
-**The gateway key (installs with `koinon-mcp-gateway`).** The Secret `<release>-gateway-recipient-key`
+**The gateway key (installs with `gateway.mcp.koinon.recipientKey.enabled` true, the default).** The Secret `<release>-gateway-recipient-key`
 holds the private keys that open the MCP credentials in the database, and nothing else holds them. This
 block writes it to `koinon-gateway-key-backup.yaml` with mode 0600. Run it before the database dump
 (step 2). `GWKEY` sets another Secret name. On the `local` backend the file holds the private keys as
@@ -184,8 +184,8 @@ of each Deployment (api, reconciler, agentd and `koinon-mcp-gateway`) to `koinon
 the start step reads, so run the start step in the same directory. A count of 0 keeps the note of an
 earlier run; with 0 and no note the block fails and says what to add. Then it scales agentd down first,
 so it drains, then the reconciler and the API, and last `koinon-mcp-gateway` (it has a database login
-and loads the gateway keys; an install without it skips this). The database and Agent Substrate stay up. Sandboxes keep running while Koinon is stopped, but no run makes progress and no
-schedule fires.
+and loads the gateway keys; a Deployment that does not exist is skipped). The database and Agent Substrate stay up.
+Sandboxes keep running while Koinon is stopped. No run makes progress and no schedule fires.
 
 ```sh e1=stop
 NS=${NS:-koinon}
@@ -229,8 +229,11 @@ test, approving a request, Run now; denying one stays open) until you release th
 while it holds: Run now, creating a task or ticket, sending a follow-up message and sending a direct message are all refused. The declarative importer
 skips an `mcp-server` Secret that would dial out (a new server or a changed URL) and logs
 `held: MCP server <name> not applied until release`; it applies the rest of the Secrets and imports the skipped
-one after the release. The hold does not stop sandboxes that are already running: if you restore in place while
-sandboxes are live, stop them first (their model calls go through koinon-gateway, which turns not ready while koinon-api is stopped; see [Gateway](/docs/operate/gateway/)). Without the hold, the first
+one after the release. The hold does not stop sandboxes that are already running. If you restore in place while
+sandboxes are live, stop them first. Their model calls go through koinon-gateway (see [Gateway](/docs/operate/gateway/)).
+On the `kubectl set env` way the hold is on koinon-api, the reconciler and agentd only, so the gateways stay unheld.
+They serve live sandboxes again as soon as a held koinon-api is up, because its State server runs while it is held.
+Without the hold, the first
 start would run every due schedule once, let agentd take over every run whose lease ran out while the
 install was down, and let the reconciler converge sandboxes against the restored state, all before
 you have looked at it. The hold is one environment variable on the three Deployments (they are
@@ -285,8 +288,8 @@ the block creates it with `kubectl apply`. The import needs a database to read t
 `helm upgrade <release> <chart> --version <installed-version> -n <namespace> --reuse-values --set restoreHold=true --wait`
 (or set `restoreHold: true` in the values your GitOps controller applies, and sync). **If the key Secret is gone,
 first run `kubectl -n <namespace> apply -f koinon-kek-backup.yaml`** (no pod is needed), then the upgrade: `koinon-api` refuses to
-start without the Secret, so `--wait` would fail. If the Secret exists, upgrade first, then run the block. The block below starts one `koinon-api` pod when the key Secret exists,
-and that pod must start held. With the `kubectl set env` way of step 1, the variable is already on the Deployment.
+start without the Secret, so `--wait` would fail. If the Secret exists, upgrade first, then run the block. The block below starts one `koinon-api` pod when the key Secret exists.
+That pod must start held. With the `kubectl set env` way of step 1, the variable is already on the Deployment.
 
 ```sh e1=restore-keys
 NS=${NS:-koinon}
@@ -410,8 +413,10 @@ agentd and (when it exists) `koinon-mcp-gateway` back to those counts. It fails 
 directory first" when the file is missing. The counts matter: with fewer `koinon-api`, reconciler or
 `koinon-mcp-gateway` copies than the chart expects, new MCP credentials stay in envelope v1. Start the API
 and reconciler first, then agentd. The API, the reconciler and agentd log "restore-hold" and report
-`koinon_restore_hold 1` on `/metrics`. `koinon-mcp-gateway` also starts held: `/readyz` answers 200,
-and the MCP and model paths refuse requests with 503:
+`koinon_restore_hold 1` on `/metrics`. On the chart way (`restoreHold: true` in the values),
+`koinon-mcp-gateway` also starts held: `/readyz` answers 200, and the MCP and model paths refuse requests
+with 503. On the `kubectl set env` way the variable is set on the API, the reconciler and agentd only, and
+the gateway is not held:
 
 ```sh e1=start
 NS=${NS:-koinon}
@@ -475,8 +480,9 @@ The install is held, so you can look at it before it acts.
    active one and prints no warning about a missing key or a fingerprint that differs.
 
 Check that the restored key set holds every key that the source listed, with the same fingerprints, and
-the same active key. It reads the file that the `note-keys` block wrote and exits 1 when a key is
-missing or differs. It needs one `koinon-api` pod, so run it after step 4 (Start), while the install is up (the key block scales the API back to 0):
+the same active key. It reads the file that the `note-keys` block wrote. It exits 1 when a key is
+missing or differs. It needs one `koinon-api` pod. Run it after step 4 (Start), while the install is up
+(the key block scales the API back to 0):
 
 ```sh e1=compare-keys
 NS=${NS:-koinon}
@@ -542,14 +548,14 @@ act: the DBOS runtime starts and recovers the workflows that were pending in the
 again on their next due time (a schedule that came due while the install was down fires once), agentd
 claims runs and takes over the expired leases, and the reconciler converges the sandboxes.
 
-For example: `CHART=oci://ghcr.io/stateracloud/charts/koinon HELM_ARGS="--version <installed-version> -f values.yaml"`.
+For example: `CHART=oci://ghcr.io/stateracloud/koinon/charts/koinon HELM_ARGS="--version <installed-version> -f values.yaml"`.
 
 ```sh e1=release
 NS=${NS:-koinon}
 REL=${REL:-koinon}
 # A hold that the chart set (restoreHold=true, as in values-restore.yaml) is released by the chart: it also mounts the
 # deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
-# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
+# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/koinon/charts/koinon with --version in HELM_ARGS).
 # A hold that the hold block set with `set env` is cleared by unsetting the variable.
 # The values are read first: a failing `helm get values` stops the block (set -e) instead of taking the else branch.
 vals=$(helm -n "$NS" get values "$REL" --all)
@@ -563,7 +569,7 @@ kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconcil
 ```
 
 The block reads the chart values of the release. When `restoreHold` is true it runs the `helm upgrade`
-itself, so set `CHART` to the chart you installed with (a path, or `oci://ghcr.io/stateracloud/charts/koinon`)
+itself, so set `CHART` to the chart you installed with (a path, or `oci://ghcr.io/stateracloud/koinon/charts/koinon`)
 and `HELM_ARGS` to the other arguments, for example `--version <installed-version> -f values.yaml`. It
 fails with a message when `CHART` is unset. A hold that the chart set also mounts the deny-all gateway
 config and passes `--restore-hold` to the gateway, and `kubectl set env` changes none of that, so the

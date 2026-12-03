@@ -108,7 +108,7 @@ creates the Substrate atespace of each org. `--koinon-namespace` and `--koinon-r
 both) name the Koinon install that this grant and the router allow-list are for. Give the namespace and the
 release name of your `helm install`.
 
-Some options that you can need:
+Some options that you may need:
 
 | Option | When you need it |
 | --- | --- |
@@ -136,7 +136,7 @@ when:
 
 The hook does not run the probe pods, because a hook must not create a namespace. It shows those four checks
 as warnings. To run them again after the install, for example after you add a node, run
-`koinon-api preflight` with `--kubeconfig`, `--context` and `--probe-image`. On
+`koinon-api preflight` with `--kubeconfig`, `--context`, `--probe-image` and `--namespace <release namespace>`. On
 `generic`, also give `--substrate-vm-tier=false`: there is no `vm` tier to probe.
 
 ## Before the first sandbox
