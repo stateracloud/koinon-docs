@@ -5,7 +5,7 @@ The source of the Koinon documentation site, <https://koinon.stateracloud.com>. 
 [Astro Starlight](https://starlight.astro.build) site with the Koinon theme. The code, the
 decisions and the issue tracker are in [stateracloud/koinon](https://github.com/stateracloud/koinon).
 
-The pages describe one Koinon release, named in `koinon.ref` (today `v0.1.0-rc.25`). While the
+The pages describe one Koinon release, named in `koinon.ref` (today `v0.1.0-rc.39`). While the
 site is pre-release, every page carries a banner and a `noindex` tag, and `robots.txt` disallows all
 (`PRE_RELEASE` in `site.config.mjs`).
 
@@ -43,7 +43,7 @@ The quickstart and the backup-restore page show shell commands in fenced blocks 
 `sh e1=<name>`. The Koinon repository tests exactly these commands in its end-to-end test, so it owns
 them. `hack/commands-check.sh` fetches the Koinon release named in `koinon.ref` and checks that:
 
-- the quickstart's blocks are valid shell and equal `test/e2e/quickstart.golden.sh`;
+- the quickstart's blocks are valid shell and equal `test/e2e/commands/quickstart.e1`;
 - the backup-restore page's blocks are valid shell, equal command for command the blocks of the guide
   that `test/e2e/backup-restore.sh` runs, and are exactly the blocks that script runs by name.
 
@@ -58,8 +58,9 @@ page together. Run the check with bash 5 (`brew install bash` on macOS). For an 
 - each `yaml chart-values` block passes `helm lint --strict` and `helm template` with the chart of the release;
 - each `yaml model-provider` block and each `yaml mcp-server` block parses with the Go code of the
   release;
-- each bold label in the quickstart's browser steps is in the release's Playwright spec;
-- the versions on the prerequisites page and the gateway page equal the pins of the release;
+- each bold label in the quickstart's browser steps is in the release's Playwright spec or its helpers
+  (`web/e2e-real/*.ts`);
+- the versions on the prerequisites page equal the pins of the release, the Agent Substrate pin included;
 - each link to `github.com/stateracloud/koinon/blob/<rev>/<path>` or `tree/<rev>/<path>` (and
   `raw.githubusercontent.com/stateracloud/koinon/<rev>/<path>`) points to a path that exists. `blob`
   must be a file and `tree` a directory. A full stop at the end of a link is ignored. `<rev>` must be `main` (checked in a fresh fetch of main) or the tag in

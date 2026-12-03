@@ -21,7 +21,7 @@ the procedure are in [the research](https://github.com/stateracloud/koinon/blob/
 | KEKs | Secret `koinon-kek` (or `secrets.kek.existingSecret`): one file per KEK, named by its ID, plus `active` | `koinon-api` reads it through the Kubernetes API; `koinon-reconciler` mounts it. Nothing else does. |
 | Wrapped DEKs and ciphertext | `providers.api_key` and `providers.cost_api_key`, `connections.secret_envelope`, `mcp_servers.credential`, `home_repositories.password_envelope` and `home_repository_epochs.password_envelope` (an agent's first home repository, and each one that replaced it; the current one is the newest epoch), `trace_destinations.credentials` and `platform_trace_destination.credentials`, `saved_work.envelope` (uncommitted work saved from a stuck sandbox, sealed by koinon-api, gone after 14 days) in Postgres | Anyone with the database, but they need the KEK to open them. |
 | Saved-work upload key | Secret `<release>-saved-work`, key `key` (random, created by `koinon-api` on first use, never overwritten) | `koinon-api` reads it through the Kubernetes API; `koinon-agentd` mounts it read-only. It signs agentd's posts of a stuck sandbox's work; it is not a KEK and opens nothing. |
-| Opened provider keys | Secret `koinon-gateway-providers` | Only the gateway pod mounts it. |
+| Opened provider keys | Secret `koinon-gateway-providers` | Only the model gateway mounts it. |
 | Install ID | Table `install_identity` in Postgres (one UUID, written by the first migration, never changed) | Anyone with the database; it is not secret. A KEK wrapped by a KMS is bound to it (see "The install binding" below). |
 | Bound-only marker | Table `kek_bound_only` in Postgres (one row once set, never changed or removed by Koinon) | Anyone with the database; it is not secret. Once set, every Koinon process refuses a KMS-wrapped KEK stored unbound (see "The bound-only marker" below). |
 
@@ -241,38 +241,40 @@ turn them off only where the install may not create cluster-scoped objects.
 
 ## Rotate the OTLP receiver tokens
 
-koinon-api's internal OTLP listener requires a bearer token, and it has two with separate scopes. The gateway's
-access log (`/v1/logs`) uses the Secret `koinon-otlp-token`, key `token` (or the Secret named by
-`api.otlpToken.existingSecret`). The run spans of `koinon-agentd` (`/v1/traces`) use their own Secret
-`koinon-otlp-traces-token`, key `token` (or `api.otlpTracesToken.existingSecret`), which only `koinon-agentd` and
-`koinon-api` mount; each path refuses the other's token. The ensure-secrets Job creates both and never changes
-them. Rotate each the same way. Rotation has no downtime, because the listener also accepts the key `previous`:
+koinon-api's internal OTLP listener has two kinds of caller, with separate credentials. Each path
+refuses the credential of the other.
+
+- **The gateway pods** (`/v1/logs` and the configuration stream). Each koinon-gateway pod sends the
+  projected ServiceAccount token of its own pod (audience `api.gatewayTokenAudience`, default
+  `koinon-api`), and koinon-api checks it with a TokenReview. The kubelet refreshes the token. There is
+  no Secret and nothing to rotate ([Gateway](/docs/operate/gateway/)).
+- **The run spans of `koinon-agentd`** (`/v1/traces`). They use the Secret `koinon-otlp-traces-token`, key
+  `token` (or `api.otlpTracesToken.existingSecret`), which only `koinon-agentd` and `koinon-api` mount. The
+  ensure-secrets Job creates it and never changes it.
+
+Rotation of the traces token has no downtime, because the listener also accepts the key `previous`:
 
 1. Put the current `token` value in a new key `previous` and a new value in `token` (`openssl rand -hex 32`;
-   at least 32 characters of A-Z a-z 0-9 . _ ~ + / = -; for the traces token use `koinon-otlp-traces-token`
-   in the commands below). Keep the values off the command line, where they
+   at least 32 characters of A-Z a-z 0-9 . _ ~ + / = -). Keep the values off the command line, where they
    would land in shell history and the process list: write a patch file only you can read, apply it, and
    delete it.
 
    ```sh
    umask 077; p=$(mktemp)
-   old=$(kubectl -n koinon get secret koinon-otlp-token -o jsonpath='{.data.token}')   # already base64
+   old=$(kubectl -n koinon get secret koinon-otlp-traces-token -o jsonpath='{.data.token}')   # already base64
    printf '{"data":{"previous":"%s","token":"%s"}}' "$old" "$(openssl rand -hex 32 | base64 | tr -d '\n')" >"$p"
-   kubectl -n koinon patch secret koinon-otlp-token --type merge --patch-file "$p"; rm -f "$p"
+   kubectl -n koinon patch secret koinon-otlp-traces-token --type merge --patch-file "$p"; rm -f "$p"
    ```
 
-   (`kubectl -n koinon edit secret koinon-otlp-token` works too.)
-2. Wait for kubelet to sync the mounted Secret (up to about a minute). Nothing is restarted: koinon-api (and
-   koinon-agentd, for the traces token) re-read their files every few seconds, and agentgateway watches the token file and
-   reloads it, so its next export carries the new token. In kubernetes mode the controller reads the Secret
-   and pushes the value to the proxy.
-3. Once every sender sends the new token, check `koinon_api_otlp_auth_rejected_total` stays flat, then
+   (`kubectl -n koinon edit secret koinon-otlp-traces-token` works too.)
+2. Wait for kubelet to sync the mounted Secret (up to about a minute). Nothing is restarted: koinon-api and
+   koinon-agentd read their files again every few seconds.
+3. Once koinon-agentd sends the new token, check `koinon_api_otlp_auth_rejected_total` stays flat, then
    remove `previous`. A `previous` that is empty or not a valid token is ignored, and never blocks a new
    `token`.
 
 If the token leaked, do the same and remove `previous` straight away: the old token is refused at once.
-Exports in the window between that and the gateway's reload (kubelet sync plus the reload) are rejected
-with a 401, and agentgateway does not retry them, so the spend ledger misses those records.
+koinon-api refuses with a 401 the spans that koinon-agentd exports before its kubelet sync.
 
 ## Suspected compromise
 
@@ -578,17 +580,20 @@ changed in `before` and `after`. The first start writes every setting; a restart
 writes nothing; two replicas starting together write one event. Like the other start-up writes it is
 retried in the background every 30 seconds while the database refuses the install audit writer role.
 
-The list is fixed in the binary ([`settings.go`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.25/internal/cmd/koinonapi/settings.go) at the v0.1.0-rc.25 tag): the auth and
-session flags, the network and gateway flags, the key and wrapping flags (`kek-*`, `openbao-*`,
-`awskms-*`, the saved-work flags), `otlp-addr`, `otlp-token-dir`, `durable`, `run-cap-sweep-interval`,
+The list is fixed in the binary ([`settings.go`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/internal/cmd/koinonapi/settings.go) at the v0.1.0-rc.39 tag): the auth and
+session flags, the network, agent environment and gateway flags, the key and wrapping flags (`kek-*`,
+`openbao-*`, `awskms-*`, their `read-only-*` copies, the saved-work and audit-signing flags),
+`otlp-addr`, `otlp-traces-token-dir`, `gateway-token-audience`, `gateway-service-accounts`, `durable`, `run-cap-sweep-interval`,
 `chart-version` (the chart passes `.Chart.Version`) and `image-version`. A flag that names a Secret, a
 file or a directory is recorded by name only: `koinon-api` never opens it, reads its content or hashes
 it. A URL is recorded as `scheme://host[:port]` only: user info, path, query and fragment are dropped,
 because any of them could carry a credential. The one exception is `oidc-issuer-url`, whose path
-identifies the issuer and is kept; it too loses user info, query and fragment. Five keys differ from their flag, because the audit
+identifies the issuer and is kept; it too loses user info, query and fragment. Eight keys differ from their flag, because the audit
 scrubber refuses a key that looks like a secret value: `bootstrap-password-file` is
 `bootstrap-admin-pw-file`, `kek-secret` is `kek-object`, `saved-work-secret` is `saved-work-object`,
-`otlp-token-dir` is `otlp-auth-dir` and `openbao-token-file` is `openbao-auth-file`. The price refresh
+`audit-signing-secret` is `audit-signing-object`, `otlp-traces-token-dir` is `otlp-traces-auth-dir`,
+`gateway-token-audience` is `gateway-audience`, `openbao-token-file` is `openbao-auth-file` and
+`read-only-openbao-token-file` is `read-only-openbao-auth-file`. The price refresh
 flags are not on the list: they are `price.refresh.settings_changed` (ADR 0098). Settings an admin
 changes through the API are audited by that API call.
 
@@ -619,7 +624,7 @@ addresses, the cloud metadata addresses, names without a dot, or hosts in Koinon
 because the gateway would send requests there with the provider's key. Private addresses include the
 ClusterIPs of Services, so even `koinon-api` is out of reach.
 
-Hosts are read the way agentgateway's URL parser reads them: `0177.0.0.1`, `127.1`, `0x7f.0.0.1` and
+Hosts are read the way a WHATWG URL parser reads them: `0177.0.0.1`, `127.1`, `0x7f.0.0.1` and
 `2130706433` are all 127.0.0.1 and are refused, and so is a host that ends in a number but is no valid
 address. Names are resolved when a provider is saved (a name that does not resolve yet is accepted) and
 again each time the reconciler renders it (a name that cannot be resolved, or resolves to a denied
@@ -629,7 +634,7 @@ because the gateway resolves the name itself; the egress NetworkPolicy below is 
 A platform admin allows internal upstreams in the chart value `egress.allowedInternalHosts` (the old name `providers.allowedInternalHosts` still works for one more release and is joined with it; the list covers model providers and remote MCP servers): names
 (optionally with a port), IPs or CIDRs, for example `["ollama.example.com:11434", "10.0.0.0/24"]`.
 
-**Gateway egress policy.** With `networkPolicy.enabled` the chart restricts agentgateway's egress with a
+**Gateway egress policy.** With `networkPolicy.enabled` the chart restricts the egress of koinon-gateway with a
 standard `networking.k8s.io/v1` NetworkPolicy (no CNI-specific resources): DNS, `koinon-api`'s OTLP and
 tools ports, and the public internet with the private, shared, link-local and loopback ranges carved
 out. Allow an internal upstream there too, by address, with `networkPolicy.gatewayEgressTo`:
@@ -641,7 +646,7 @@ networkPolicy:
       ports: [{port: 11434}]
 ```
 
-An MCP target other than `koinon-api`'s tools listener (a future remote MCP server, or any other
+An MCP target other than `koinon-api`'s tools listener (a remote MCP server, or any other
 upstream the gateway is configured with) is blocked the same way when it is on a private address: add
 it to `networkPolicy.gatewayEgressTo` too. The IPv6 carve-outs include NAT64 (`64:ff9b::/96`) and 6to4
 (`2002::/16`), so an IPv6-only cluster that reaches the internet through NAT64 must add its own rule.
@@ -649,7 +654,8 @@ it to `networkPolicy.gatewayEgressTo` too. The IPv6 carve-outs include NAT64 (`6
 Limits: the carve-outs are the standard private ranges, so a cluster that numbers pods or Services from
 public addresses needs its own rules; the policy matches addresses, not names, so keep it and
 `egress.allowedInternalHosts` in agreement; and a CNI that does not enforce egress policy ignores
-it (the default provider URL check still applies).
+it (the default provider URL check still applies). [Gateway](/docs/operate/gateway/#internal-upstreams)
+has an example with both values.
 
 ## Wrapping the KEKs with a KMS (optional)
 

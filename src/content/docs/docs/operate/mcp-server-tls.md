@@ -2,7 +2,7 @@
 title: MCP server certificates
 description: Trust a private certificate authority for one MCP server, or turn off the certificate check for a test host.
 area: connectors-tools
-tags: [mcp, tls, egress]
+tags: [mcp, egress]
 audience: [operator]
 ---
 
@@ -88,13 +88,9 @@ stringData:
 `insecureSkipVerify` is `true` or `false`. Any other value makes Koinon ignore the Secret with a Warning
 Event. The same rules and limits apply as for the UI and the API.
 
-## Gateway mode
+## The gateway
 
-The `standalone` gateway mode supports both fields. The target gets its own CA or its own skip setting.
-Other servers keep the public roots.
-
-The `kubernetes` gateway mode cannot render a CA for one target. In this mode Koinon refuses both fields
-when you save a server. The message names `gateway.mode=standalone`. Use `gateway.mode=standalone`, or use
-a server with a certificate from a public CA. See [Gateway modes](/docs/operate/gateway-modes/).
+koinon-gateway applies a server's `caBundle` or `insecureSkipVerify` to that target only. Other servers keep
+the public roots. See [Gateway](/docs/operate/gateway/).
 
 See also [ADR 0057](https://github.com/stateracloud/koinon/blob/main/docs/adr/0057-mcp-servers.md).

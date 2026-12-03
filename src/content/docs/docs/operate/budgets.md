@@ -99,7 +99,7 @@ charged what it streamed, as before.
 
 When a run fails because the provider refused a request, the run says so ("the model provider
 (openrouter) refused the request (HTTP 403)"), followed by what the agent's harness reported, and a refusal of the provider's own API key is
-reported as a fault of the provider's key in the catalog, not of the agent's gateway key. Koinon works
+reported as a fault of the provider's key in the catalog, not of the agent. Koinon works
 this out from the gateway's record of the request, because some harnesses report both as
 "authentication required". Because the gateway exports that record in batches, a run that failed with
 an authentication error can take up to 20 seconds to finish while Koinon waits for it.
