@@ -37,7 +37,7 @@ create two tokens:
 
 | Token | Scopes | Who uses it |
 | --- | --- | --- |
-| Read token | `read:repository`, `read:issue`, `read:user` | Sandboxes, as an OpenShell placeholder. The real value never enters a sandbox, and it is sent only to your Gitea server. |
+| Read token | `read:repository`, `read:issue`, `read:user` | Sandboxes. The real value never enters a sandbox, and it is sent only to your Gitea server. |
 | Write token | `write:repository`, `write:issue`, `read:user` | Koinon's API only, after you approve a change: it pushes a new branch, opens the pull request and posts comments. |
 
 Gitea tokens do not expire. Koinon shows how old each token is and warns after 90 days. It never

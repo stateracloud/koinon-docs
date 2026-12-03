@@ -17,6 +17,8 @@ export default defineConfig({
   // Only the logo, favicon and mascot SVGs go through the image pipeline; they need no resizing, so
   // skip sharp (a native dependency) and keep the install small.
   image: { service: passthroughImageService() },
+  // The page "Gateway modes" became "Gateway" when agentgateway was removed: keep its old address.
+  redirects: { '/docs/operate/gateway-modes/': '/docs/operate/gateway/' },
   integrations: [
     starlight({
       title: 'Koinon',
@@ -47,7 +49,7 @@ export default defineConfig({
         }),
       ],
       sidebar: [
-        { label: 'Start here', items: [{ label: 'What is Koinon', slug: 'docs' }, 'docs/start/prerequisites', 'docs/start/quickstart'] },
+        { label: 'Start here', items: [{ label: 'What is Koinon', slug: 'docs' }, 'docs/start/prerequisites', 'docs/start/substrate', 'docs/start/quickstart'] },
         {
           label: 'Install and operate',
           items: [
@@ -69,7 +71,7 @@ export default defineConfig({
             {
               label: 'Models and tools',
               collapsed: true,
-              items: ['docs/operate/models', 'docs/operate/mcp-servers', 'docs/operate/gateway-modes'],
+              items: ['docs/operate/models', 'docs/operate/mcp-servers', 'docs/operate/gateway'],
             },
             {
               label: 'Cost',

@@ -2,20 +2,21 @@
 title: Models
 description: Add model providers and models per org, in the UI, with Kubernetes Secrets or the admin API.
 area: models-spend
-tags: [models, credentials, agentgateway]
+tags: [models, credentials, spend-ledger]
 audience: [operator]
 ---
 
-Agents never hold a model key. A sandbox gets a placeholder key and the address of agentgateway.
-agentgateway holds the real key, forwards the request to your provider and counts the cost. Koinon
-reads the cost from agentgateway's access log and keeps a ledger.
+Agents never hold a model key. The model calls of a sandbox go to koinon-gateway
+([Gateway](/docs/operate/gateway/)). koinon-gateway holds the real key, forwards the request to your
+provider, meters the cost and stops a key at its budget. It sends a usage record for each call to
+koinon-api, and Koinon keeps a ledger.
 
 Each org has its own **providers** (an OpenAI-compatible endpoint and, usually, a key) and **models**
 (a name, an API format and an optional routing guard). Provider keys are encrypted in Postgres
 ([ADR 0056](https://github.com/stateracloud/koinon/blob/main/docs/adr/0056-model-providers-pricing-and-budgets-per-org.md));
 the encryption keys live in a Secret that only `koinon-api` and `koinon-reconciler` mount
 ([Secret keys](/docs/operate/secret-keys/)).
-agentgateway serves each model as `<org>/<model>` to that org's agents only. An agent still asks for
+koinon-gateway serves each model as `<org>/<model>` to that org's agents only. An agent still asks for
 the plain name.
 
 There are two ways to add them, and the admin API is a third door to the UI's source. A provider or model has one source:
@@ -30,7 +31,7 @@ There are two ways to add them, and the admin API is a third door to the UI's so
 Org admins and owners open **Providers** under Settings in the sidebar. Members do not see it.
 
 - **Add provider** takes a name, a provider type (OpenRouter, Anthropic, Ollama, an OpenAI-compatible API, or
-  another agentgateway provider name), the URL and the API key. The key is write-only: Koinon stores
+  another provider type name), the URL and the API key. The key is write-only: Koinon stores
   it encrypted and never shows it again, not even its last characters. To change it, type a new one.
   To remove it, tick the box on the edit form.
 - If the URL is refused (a private, loopback or cluster-internal address), the form shows the reason.
@@ -70,7 +71,7 @@ stringData:
 ```
 
 - `koinon.dev/org` is the org's slug. The bootstrap install has the org `default`.
-- `name` is the provider's name, unique in the org. `provider` is agentgateway's `providerOverride`
+- `name` is the provider's name, unique in the org. `provider` is the provider type
   (`openai`, `openrouter`, `ollama` and so on). `url` is the OpenAI-compatible base URL. `apiKey` is
   optional; leave it out for Ollama. A provider of type `anthropic` also takes an optional
   `anthropicWorkspaceId` ([Anthropic](#anthropic)). A provider of type `anthropic` or `openai` at its
@@ -213,10 +214,10 @@ stringData:
 ## When a new provider is served
 
 A new provider is not served the moment you save it. `koinon-reconciler` writes its key into the
-gateway's provider key Secret and waits for kubelet to update the gateway pod's copy (about 90 seconds in
-standalone mode, `--provider-key-settle`) before it applies a gateway config that names the key; a new
-model of a provider already served needs only that apply. Once agentgateway serves the model, the
-reconciler records it.
+provider key Secret of the model gateway and waits for kubelet to update the copy in the pods (about
+90 seconds, `--provider-key-settle`). Then it publishes a gateway configuration that names the key.
+A new model of a provider already served needs only that configuration. Once koinon-gateway serves the
+model, the reconciler records it.
 
 A run whose model is not served yet waits before it starts the harness. The task's timeline shows
 "Run … is waiting for the model provider *name* to reach the gateway", and the run stays *starting*
@@ -228,14 +229,13 @@ the **Prices** page.
 If the model is still not served after five minutes (`koinon-agentd --model-serve-timeout`), the run
 fails with "the gateway did not serve the model … its provider … has not reached the gateway". That
 usually means the provider is not served at all: its key cannot be opened, its URL is refused, or
-the gateway rejected the config. The `koinon-reconciler` log says which (a
-rejected config also shows on the agent's status). Fix it and run the task again.
+the gateway could not apply the configuration. The `koinon-reconciler` log says which. Fix it and run the task again.
 
 Changing a served provider's key does not make runs wait: the gateway keeps using the previous key
 until the new one has arrived, also when the key changed while `koinon-reconciler` was down.
 
 Keep `--model-serve-timeout` well above the reconciler's `--provider-key-settle` plus one gateway
-apply (agentgateway's reload takes up to a minute). The two are flags of different components, so
+apply. The two are flags of different components, so
 Koinon cannot check this for you; if you raise the settle time, raise the timeout too.
 
 ## OpenRouter, with the routing guard
@@ -247,7 +247,7 @@ a request reaches only hosts that do not. It works in two places, and you should
 group, turn training off, turn prompt logging off, and allow only hosts you have audited. Put a hard
 credit limit on the key.
 
-**In Koinon**, `guard: true` on a model. agentgateway then adds this `provider` object to every
+**In Koinon**, `guard: true` on a model. koinon-gateway then adds this `provider` object to every
 request for the model, and it wins over anything the client sends:
 
 ```json
@@ -283,7 +283,8 @@ stringData:
     - name: "qwen3.5:4b"
 ```
 
-Sandboxes cannot reach the Ollama server directly. Only agentgateway can. Small models struggle
+Sandboxes cannot reach the Ollama server directly. Only koinon-gateway can (for an internal
+server, see [Internal upstreams](/docs/operate/gateway/#internal-upstreams)). Small models struggle
 with the repo-helper template. In the spike, a 4B model finished every task but needed explicit
 instructions, and sometimes returned empty or cut-off replies. Use a larger model for real work.
 

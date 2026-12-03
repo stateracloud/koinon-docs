@@ -20,9 +20,6 @@ has the decisions and the measurements.
   addresses buckets path-style on every endpoint but AWS's.
 - A Secret in Koinon's namespace with the keys `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
   `endpoint` (`host:port` or an `http(s)` URL; the scheme decides TLS) and `region`.
-- OpenShell v0.1.4 or later. The restore goes through OpenShell's flow-controlled upload channel,
-  because the exec channel drops input past 4 MiB, which a home easily exceeds. The backup reads the home
-  as a tar stream over exec and needs nothing more.
 - Room in `koinon-agentd`, the only component that holds the storage credentials: about 512Mi of memory
   per concurrent backup (`agentd.resources`) and scratch space for the staged homes.
 - A NetworkPolicy on the bucket's namespace that admits `koinon-agentd` and `koinon-api` pods and no
@@ -35,13 +32,17 @@ checkpoints:
     existingSecret: koinon-homes-s3
     bucket: koinon-homes
   interval: 1h
-  scratchSize: 14Gi
+  scratchSize: 18Gi
 ```
 
 `scratchSize` is the size limit of the emptyDir where agentd stages a home. A home stages up to 4Gi, two
-backups and one restore run at once, and kopia's caches need about 2Gi, so the default is 14Gi
-(3 x 4Gi + 2Gi). Going over the limit evicts the agentd pod, so lower it only together with the per-home
-limit.
+backups and one restore run at once, one `koinon-agentd home export` can run next to them, and kopia's
+caches need about 2Gi, so the default is 18Gi (4 x 4Gi + 2Gi). Going over the limit evicts the agentd pod,
+so lower it only together with the per-home limit.
+
+These checkpoints are Koinon's own. Agent Substrate also takes snapshots when it suspends a sandbox. They
+are in the Substrate snapshot bucket, and the Koinon backup does not include them
+([Install Agent Substrate](/docs/start/substrate/#before-the-first-sandbox)).
 
 ## When a checkpoint is taken
 
@@ -62,8 +63,8 @@ scratch work worth keeping. Excluded: package-manager, build and harness caches 
 `.cache`, `.npm`, `.pnpm-store`, `.cargo/registry` and `go/pkg/mod`, and the home's top-level `tmp` (see [exclude.go](https://github.com/stateracloud/koinon/blob/main/internal/checkpoint/exclude.go) for the full list). Ephemeral agents (one fresh sandbox
 per task, no home volume) have no home to save and are skipped.
 
-No secrets are in a home: credentials stay in OpenShell provider records, agentgateway and the secret
-store, never in the sandbox. Each agent has its own kopia repository at `orgs/<org>/homes/<agent>/` in
+No secrets are in a home: credentials stay in Koinon's gateway or the secret store, never in the
+sandbox. Each agent has its own kopia repository at `orgs/<org>/homes/<agent>/` in
 the bucket, compressed with zstd. Its random password is sealed by the org's key; only `koinon-api` can
 open it, and `koinon-agentd` asks for it per checkpoint. Retention keeps the latest 24 snapshots, one an hour for 24 hours, one a
 day for 14 days and one a week for 8 weeks. There is no off-site copy in v0.1.
