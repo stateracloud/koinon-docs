@@ -14,7 +14,7 @@ in [ADR 0056](https://github.com/stateracloud/koinon/blob/main/docs/adr/0056-mod
 
 The built-in price list ships inside the release, in the `koinon-api` binary. An operator cannot edit it.
 The steps that change it are in the Koinon repository
-([prices guide](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.25/docs/dev/prices.md)).
+([prices guide](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/dev/prices.md)).
 Each ledger entry cites the price version it used (`default@<version>#<id>`).
 
 Some entries list hosts they do not apply to. The built-in `ollama-local` entry does not apply to `ollama.com`,
@@ -168,7 +168,8 @@ and the "source differs" mark), the in-app notice after an auto-apply, and the b
 
 ## Cost checks
 
-Koinon's cost counts for limits and reports. agentgateway's cost from its access log is kept beside it;
+Koinon's cost counts for limits and reports. When the gateway reports a cost of its own in the usage
+record, Koinon keeps it beside its own cost;
 when they differ by more than 1% the price entry is flagged (`GET /admin/v1/prices/flagged`, or the Flagged requests list on the Prices page, which also shows
 usage that was missing, estimated output cut at the price's largest output, and prices that could not be used). A flag
 usually means the gateway's catalog is out of date (a price changed since the last reconcile) or the
