@@ -11,8 +11,8 @@
 #      TestDocumentedSecretsParse and TestDocumentedMCPServerSecretsParse).
 #   3. Every bold label in the quickstart's browser steps (sections 3 to 8) is a whole quoted string or
 #      a regexp in the release's Playwright spec, web/e2e-real/*.spec.ts.
-#   4. The versions on the prerequisites page and the gateway page equal the pins of the release
-#      (test/e2e/kind/up.sh, Chart.yaml, internal/preflight, values.yaml, hack/versions.env).
+#   4. The versions on the prerequisites page equal the pins of the release
+#      (test/e2e/kind/up.sh, Chart.yaml, values.yaml, hack/versions.env).
 #   5. Every link to github.com/stateracloud/koinon/(blob|tree)/<rev>/<path> in the pages exists:
 #      <rev> is the tag of koinon.ref (checked in that release) or main (checked in main). Any other
 #      <rev> is a failure. The site build checks internal links only.
@@ -79,25 +79,27 @@ before=$failures
 # 1. Chart values blocks. The block list goes through a file (sandboxes deny process substitution).
 find "$pages" -name '*.md' | sort | while IFS= read -r d; do
   awk -v dir="$tmp" -v base="$(basename "$d" .md)" '
-    /^```yaml chart-values/ { n++; out = sprintf("%s/%s-%d.yaml", dir, base, n); printf "" > out; inblock = 1; next }
-    /^```/ { if (inblock) { close(out); printf "%s%c", out, 0; inblock = 0 } ; next }
-    inblock { print > out }
+    # The fence may be indented (a block inside a list item): strip its indent from the block lines.
+    !inblock && /^[ \t]*```yaml chart-values/ { n++; out = sprintf("%s/%s-%d.yaml", dir, base, n); printf "" > out; match($0, /^[ \t]*/); ind = RLENGTH; inblock = 1; next }
+    /^[ \t]*```/ { if (inblock) { close(out); printf "%s%c", out, 0; inblock = 0 } ; next }
+    inblock { print substr($0, ind + 1) > out }
   ' "$d"
 done >"$tmp/blocks.list"
 i=0
 while IFS= read -r -d '' f; do
   i=$((i + 1))
-  # A block that is an overlay (it does not choose between openshell.clientTLSSecret and
-  # openshell.insecure) is checked as if the base block's choice were made; likewise for
-  # openshell.address, which the chart requires.
-  tls=(--set openshell.insecure=true)
-  if grep -qE 'clientTLSSecret|insecure' "$f"; then tls=(); fi
-  if ! grep -qE '^\s+address:' "$f"; then tls+=(--set openshell.address=openshell.openshell.svc:8080); fi
+  # The chart refuses to render without execution.substrate.allowUnhardened=true (values.yaml), so
+  # every block is checked with it set.
+  tls=(--set execution.substrate.allowUnhardened=true)
   if "$HELM" lint --strict "$src/charts/koinon" -f "$f" ${tls[@]+"${tls[@]}"} >"$tmp/lint.out" 2>&1 && \
     "$HELM" template koinon "$src/charts/koinon" --namespace koinon -f "$f" ${tls[@]+"${tls[@]}"} >/dev/null 2>"$tmp/tpl.out"; then
     :
   else
-    cat "$tmp/lint.out" "$tmp/tpl.out" >&2
+    # Report every failed block: a missing tpl.out (lint failed first) must not stop the script.
+    echo "--- $(basename "$f")" >&2
+    cat "$tmp/lint.out" >&2
+    [[ ! -f $tmp/tpl.out ]] || cat "$tmp/tpl.out" >&2
+    rm -f "$tmp/tpl.out"
     fail "chart-values block $(basename "$f") is not valid chart values for the chart at $ref"
   fi
 done <"$tmp/blocks.list"
@@ -157,19 +159,16 @@ need() { # need <page> <what> <string>
   [[ -n $3 ]] || { fail "could not read $2"; return; }
   grep -qF -- "$3" "$1" || fail "$1 does not contain $2 ($3)"
 }
-for v in AS_VERSION AS_SHA256 OS_VERSION OS_DIGEST KNP_VERSION KNP_SHA256 CNPG_VERSION CNPG_SHA256 CNPG_IMAGE_DIGEST; do
+for v in KNP_VERSION KNP_SHA256 CNPG_VERSION CNPG_SHA256 CNPG_IMAGE_DIGEST; do
   need "$prereq" "$v from up.sh at $ref" "$(pin "$up" "$v")"
 done
 node=$(pin "$up" NODE_IMAGE)
 need "$prereq" "NODE_IMAGE from up.sh" "$node"
 need "$prereq" "Kubernetes version of the node image" "$(sed -n 's/.*node:v\([0-9]*\.[0-9]*\)\..*/\1/p' <<<"$node")"
 need "$prereq" "kubeVersion floor in Chart.yaml" "$(sed -n 's/^kubeVersion: *">=\([0-9]*\.[0-9]*\)\..*/\1/p' "$src/charts/koinon/Chart.yaml")"
-need "$prereq" "agent sandbox version in the preflight" "$(sed -n 's#.*agent-sandbox/releases/download/\(v[0-9.]*\)/.*#\1#p' "$src/internal/preflight/preflight.go" | head -1)"
-need "$prereq" "OpenShell version in the preflight" "$(sed -n 's/.*SupportedOpenShellVersions = \[\]string{"\([^"]*\)"}.*/\1/p' "$src/internal/preflight/preflight.go")"
 need "$prereq" "Postgres image tag in values.yaml" "$(sed -n 's#.*postgresql:\([0-9][0-9.]*\)-.*#\1#p' "$src/charts/koinon/values.yaml" | head -1)"
 need "$prereq" "kind version in hack/versions.env" "$(pin "$src/hack/versions.env" KIND_VERSION)"
 need "$prereq" "Helm version in hack/versions.env" "$(pin "$src/hack/versions.env" HELM_VERSION | sed 's/^v//')"
-need "$gateway" "agentgateway tag in values.yaml" "$(sed -n 's/^ *tag: \(v1\.[0-9.]*\)$/\1/p' "$src/charts/koinon/values.yaml" | head -1)"
 [[ $failures -eq $before ]] && ok "prerequisite versions match the release at $ref"
 
 # 5. Links into the Koinon repository.
