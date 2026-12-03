@@ -6,19 +6,24 @@ tags: [backup-restore, encryption, database]
 audience: [operator]
 ---
 
-A Koinon install has four parts that must agree after a restore:
+A Koinon install has five parts that must agree after a restore:
 
 | Part | Where it lives | What loses it |
 | --- | --- | --- |
 | The database | Postgres: runs, tasks, the ledger, the `dbos` schema (pending workflows and schedules), and every stored credential as ciphertext | A lost volume, a bad upgrade, a dropped table |
 | The encryption keys | The Secret `koinon-kek` (or `secrets.kek.existingSecret`), or your KMS | A deleted namespace, a new cluster |
+| The gateway recipient key | The Secret `koinon-gateway-recipient-key` (private half; a KMS wraps it on `openbao` and `awskms`, and it is stored as it is on `local`). The database holds only the public keys. An install without `koinon-mcp-gateway` has no such Secret | A deleted namespace, a new cluster |
 | The install mark | The Secret `koinon-install-mark` (key `token`), made once by the chart's hook Job: it marks the OpenShell objects this install made, so another install on the same gateway leaves them alone | A deleted namespace |
 | The checkpoint bucket | Your S3 bucket: the agents' homes | Nothing in this procedure touches it |
 
 The database alone is not a backup. Provider keys, connection secrets, MCP credentials, trace
 credentials and every agent's home-repository password are stored sealed under the keys, so a dump
-restored without them opens nothing. Losing the keys loses every home checkpoint as well. Take both
-backups together and keep them apart from each other's storage.
+restored without them opens nothing. MCP credentials are also sealed to the gateway recipient key, so
+the key backup alone is not enough for them. Without that Secret `koinon-mcp-gateway` does not become
+ready, and each stored MCP credential is lost: each org must enter its MCP credentials again. Losing
+the keys loses every home checkpoint as well. Take all three backups (the database, the keys and the
+gateway key) together and keep them apart from each other's storage. The gateway key blocks do nothing
+on an install that has no gateway recipient key Secret.
 
 This page is the manual procedure for the `cnpg` and `external` database modes. It uses exactly the
 commands an automated backup job would run (`pg_dump --format=custom` and `keys export`), and
@@ -69,6 +74,28 @@ test -n "$fp"
 grep -q "fingerprint $fp" koinon-kek-backup.yaml || { echo "the backup does not hold the active key $fp" >&2; false; }
 ```
 
+**The gateway key (installs with `koinon-mcp-gateway`).** The Secret `<release>-gateway-recipient-key`
+holds the private keys that open the MCP credentials in the database, and nothing else holds them. This
+block writes it to `koinon-gateway-key-backup.yaml` with mode 0600. Run it before the database dump
+(step 2). `GWKEY` sets another Secret name. On the `local` backend the file holds the private keys as
+they are; on `openbao` and `awskms` it holds them wrapped, so the target needs the same wrapping key and
+policies or the backup does not open. Keep the file as safe as the key backup and never put it in a log
+or a ticket. With no Secret the block prints "nothing to back up" and writes no file:
+
+```sh e1=backup-gateway-key
+NS=${NS:-koinon}
+REL=${REL:-koinon}
+GWKEY=${GWKEY:-$REL-gateway-recipient-key}
+# Run it before backup-db, as backup-keys. The file holds the wrapped private keys (on the local backend the keys
+# as they are): keep it with the KEK backup, never in a log. Without the Secret there is no file.
+rm -f koinon-gateway-key-backup.yaml
+if kubectl -n "$NS" get secret/"$GWKEY" > /dev/null 2>&1; then
+  (umask 077 && kubectl -n "$NS" get secret/"$GWKEY" -o go-template='apiVersion: v1{{"\n"}}kind: Secret{{"\n"}}metadata:{{"\n"}}  name: '"$GWKEY"'{{"\n"}}  labels:{{"\n"}}{{range $k, $v := .metadata.labels}}    {{$k}}: {{printf "%q" $v}}{{"\n"}}{{end}}type: Opaque{{"\n"}}data:{{"\n"}}{{range $k, $v := .data}}  {{$k}}: {{$v}}{{"\n"}}{{end}}' > koinon-gateway-key-backup.yaml)
+else
+  echo "no gateway recipient key Secret $GWKEY: nothing to back up"
+fi
+```
+
 If you use a KMS, back up the KMS key as your KMS documents; the Secret then holds only wrapped
 keys. The [key runbook](/docs/operate/secret-keys/)
 covers rotation, retired keys (keep every key that a database backup still needs) and what a lost key
@@ -103,6 +130,23 @@ PRIMARY=$(kubectl -n "$NS" get pod -l cnpg.io/cluster=$REL-pg,cnpg.io/instanceRo
 kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- pg_restore --list < koinon.dump > /dev/null
 ```
 
+**The gateway key check.** Run it after the dump. It reads `gateway_recipient_keys` from the primary pod
+and fails when a key that is not retired is missing from the backup file. Rows are never deleted, so
+such a key was added after the backup. Then run `backup-gateway-key` and `backup-db` again. Do not run
+a key `rotate` or `retire` between the Secret backup and the dump:
+
+```sh e1=check-gateway-key
+NS=${NS:-koinon}
+REL=${REL:-koinon}
+# Run it after backup-db. Every gateway key that a stored credential can name (all but retired) is in the backup.
+# Rows are never deleted, so a key that the database has and the file does not is a key added after the backup.
+PRIMARY=$(kubectl -n "$NS" get pod -l cnpg.io/cluster=$REL-pg,cnpg.io/instanceRole=primary -o name)
+ids=$(kubectl -n "$NS" exec "$PRIMARY" -c postgres -- psql --dbname=koinon -Atq -c "SELECT key_id FROM gateway_recipient_keys WHERE state <> 'retired'")
+for id in $ids; do
+  grep -q "^  $id: " koinon-gateway-key-backup.yaml 2> /dev/null || { echo "the gateway key backup does not hold the key $id: run backup-gateway-key and backup-db again" >&2; false; }
+done
+```
+
 ### 3. The install mark
 
 Export the Secret without its namespace and cluster metadata, so it can be applied elsewhere. It holds
@@ -129,17 +173,44 @@ back. Everything written after the backup is lost.
 every `kubectl scale` below and starts pods against the restored database without the hold. Sync again only
 after `restoreHold: true` is in your values (step 3).
 
-Scale agentd down first, so it drains, then the reconciler and the API. The database, the gateway and
-OpenShell stay up. Sandboxes keep running while Koinon is stopped, but no run makes progress and no
+The block first waits (up to 15 minutes) for the key-admin Jobs of a new install, because a Job that
+writes a key during the restore would add a key that no restored row names. It writes the replica count
+of each Deployment (api, reconciler, agentd and `koinon-mcp-gateway`) to `koinon-replicas.txt`, which
+the start step reads, so run the start step in the same directory. A count of 0 keeps the note of an
+earlier run; with 0 and no note the block fails and says what to add. Then it scales agentd down first,
+so it drains, then the reconciler and the API, and last `koinon-mcp-gateway` (it has a database login
+and loads the gateway keys; an install without it skips this). The database stays up. Sandboxes keep running while Koinon is stopped, but no run makes progress and no
 schedule fires.
 
 ```sh e1=stop
 NS=${NS:-koinon}
 REL=${REL:-koinon}
+# A new install's key-admin Jobs (the KEK's and the gateway key's) finish first: a Job that writes a key during the
+# restore would add a key that no restored row names.
+if test -n "$(kubectl -n "$NS" get job -l app.kubernetes.io/instance=$REL,app.kubernetes.io/component=key-admin -o name)"; then
+  kubectl -n "$NS" wait --for=condition=complete job -l app.kubernetes.io/instance=$REL,app.kubernetes.io/component=key-admin --timeout=15m
+fi
+# Note the replica count of each Deployment in koinon-replicas.txt: start brings each one back to it. A count of 0 is
+# from an earlier run of stop: then the note of that run stays. With no note and a count of 0, stop fails.
+for d in api reconciler agentd mcp-gateway; do
+  kubectl -n "$NS" get deployment/"$REL-$d" > /dev/null 2>&1 || continue
+  n=$(kubectl -n "$NS" get deployment/"$REL-$d" -o jsonpath='{.spec.replicas}')
+  if test "$n" = 0 && test -f koinon-replicas.txt; then n=$(awk -v d="$d" '$1 == d {print $2}' koinon-replicas.txt); fi
+  case "$n" in
+    '' | 0 | *[!0-9]*) echo "deployment/$REL-$d runs 0 copies and no note has its count: add \"$d <count>\" to koinon-replicas.txt" >&2; false ;;
+  esac
+  echo "$d $n"
+done > koinon-replicas.txt.new
+mv koinon-replicas.txt.new koinon-replicas.txt
 kubectl -n "$NS" scale deployment/"$REL"-agentd --replicas=0
 kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance=$REL,app.kubernetes.io/component=agentd --timeout=10m
 kubectl -n "$NS" scale deployment/"$REL"-reconciler deployment/"$REL"-api --replicas=0
 kubectl -n "$NS" wait --for=delete pod -l "app.kubernetes.io/instance=$REL,app.kubernetes.io/component in (api,reconciler)" --timeout=5m
+# koinon-mcp-gateway has a database login and loads the gateway keys: it stops too (an install without it skips this).
+if kubectl -n "$NS" get deployment/"$REL"-mcp-gateway > /dev/null 2>&1; then
+  kubectl -n "$NS" scale deployment/"$REL"-mcp-gateway --replicas=0
+  kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance=$REL,app.kubernetes.io/component=mcp-gateway --timeout=5m
+fi
 ```
 
 If `wait` prints "no matching resources found", the pods were already gone.
@@ -230,28 +301,66 @@ else
 fi
 ```
 
+**The gateway key.** Run this block after `restore-db`. The restored rows name the keys of the backup,
+and the first key of a new install has no row after `restore-db`, so the block makes the Secret equal to
+the backup: it replaces the Secret or creates it. It first checks that the file is the Secret `GWKEY`,
+and it does nothing without a backup file. The Secret is guarded: only the key-admin service account
+(`<release>-gateway-key-admin`, set `GWADMIN` for another name, for example with a `fullnameOverride`)
+may write it, so the block runs `kubectl` with `--as` for that account. The person who restores needs
+the right to impersonate that account. That right also lets a person write the Secret at any time, so
+grant it only for the restore and remove it afterwards. The guard stays on. The block needs no
+`koinon-api` pod, so the Helm hold rule above does not change for it:
+
+```sh e1=restore-gateway-key
+NS=${NS:-koinon}
+REL=${REL:-koinon}
+GWKEY=${GWKEY:-$REL-gateway-recipient-key}
+# Run it after restore-db. The restored rows name the backup's keys, so the Secret becomes the backup: a new install's
+# own first key has no row after restore-db. Without a backup file (no gateway key) there is nothing to do.
+if test -f koinon-gateway-key-backup.yaml; then
+  grep -qx "  name: $GWKEY" koinon-gateway-key-backup.yaml || { echo "koinon-gateway-key-backup.yaml is not the Secret $GWKEY" >&2; false; }
+  AS=system:serviceaccount:$NS:${GWADMIN:-$REL-gateway-key-admin}
+  if kubectl -n "$NS" get secret/"$GWKEY" > /dev/null 2>&1; then
+    kubectl -n "$NS" replace --as="$AS" -f koinon-gateway-key-backup.yaml
+  else
+    kubectl -n "$NS" create --as="$AS" -f koinon-gateway-key-backup.yaml
+  fi
+fi
+```
+
 **Copy from a running install.** To fill a second install (a drill, a staging copy, a move to a new
 namespace) from a live one without files, stream the source into the target. Both installs must be
-up at once, and both variables of the source are required: `SRC_NS` and `SRC_REL`. The block refuses
+up at once, and both variables of the source are required: `SRC_NS` and `SRC_REL`. When the source is on
+another cluster, set `SRC_CONTEXT` to its kube context. The block refuses
 a source that is the target, because it would wipe the database before it reads it. Run it after the
 stop and hold steps on the target; the source keeps running and its database is only read:
+
+A second Koinon install on the same Substrate is refused by `helm install`, and the message names the
+owner install. So copy into a separate cluster (with its own Substrate) for a drill, and use `SRC_CONTEXT`
+to reach the source.
 
 ```sh e1=pipe-db
 NS=${NS:-koinon}
 REL=${REL:-koinon}
 SRC_NS=${SRC_NS:?set SRC_NS to the source install's namespace}
 SRC_REL=${SRC_REL:?set SRC_REL to the source install's release}
+# SRC_CONTEXT (optional): the kube context of the source install, when it is on another cluster than the target. Substrate holds one Koinon install per cluster.
+srck() { kubectl ${SRC_CONTEXT:+--context "$SRC_CONTEXT"} "$@"; }
 # Run it after stop and hold. The source keeps running; its database is read, never changed.
 test "$SRC_NS/$SRC_REL" != "$NS/$REL" || { echo "the source is the target: it would be wiped before it is read" >&2; false; }
-SRC_PRIMARY=$(kubectl -n "$SRC_NS" get pod -l cnpg.io/cluster=$SRC_REL-pg,cnpg.io/instanceRole=primary -o name)
+SRC_PRIMARY=$(srck -n "$SRC_NS" get pod -l cnpg.io/cluster=$SRC_REL-pg,cnpg.io/instanceRole=primary -o name)
 PRIMARY=$(kubectl -n "$NS" get pod -l cnpg.io/cluster=$REL-pg,cnpg.io/instanceRole=primary -o name)
 test -n "$SRC_PRIMARY" && test -n "$PRIMARY"
 kubectl -n "$NS" exec "$PRIMARY" -c postgres -- psql --dbname=koinon -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA IF EXISTS dbos CASCADE' -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public AUTHORIZATION pg_database_owner' -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
-kubectl -n "$SRC_NS" exec "$SRC_PRIMARY" -c postgres -- pg_dump --format=custom --dbname=koinon | kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- pg_restore --dbname=koinon --exit-on-error
+srck -n "$SRC_NS" exec "$SRC_PRIMARY" -c postgres -- pg_dump --format=custom --dbname=koinon | kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- pg_restore --dbname=koinon --exit-on-error
 ```
 
-Then copy the keys the same way. This needs one `koinon-api` pod of the source. The target's
+Then copy the keys the same way, and the gateway key with them. This needs one `koinon-api` pod of the
+source. The gateway key is read from the source Secret `SRC_GWKEY` (default
+`<SRC_REL>-gateway-recipient-key`) and written as the target Secret `GWKEY`, with the key-admin account
+(`GWADMIN`), as `restore-gateway-key` does. It creates or replaces the Secret, and does nothing when the
+source has none. The target's
 `koinon-api` runs only for the import. If the target has no key Secret yet, the Secret is created
 under the source's name, so give the target the same release name then:
 
@@ -260,17 +369,28 @@ NS=${NS:-koinon}
 REL=${REL:-koinon}
 SRC_NS=${SRC_NS:?set SRC_NS to the source install's namespace}
 SRC_REL=${SRC_REL:?set SRC_REL to the source install's release}
+# SRC_CONTEXT (optional): the kube context of the source install, when it is on another cluster than the target. Substrate holds one Koinon install per cluster.
+srck() { kubectl ${SRC_CONTEXT:+--context "$SRC_CONTEXT"} "$@"; }
 # Needs one koinon-api pod of the source. The target's koinon-api runs only for the import, as in restore-keys.
 # Without a KEK Secret on the target, apply creates the Secret under the source's name: use the same release name then.
-kubectl -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys status > /dev/null
+srck -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys status > /dev/null
 if kubectl -n "$NS" get secret/"$REL"-kek > /dev/null 2>&1; then
   kubectl -n "$NS" scale deployment/"$REL"-api --replicas=1
   kubectl -n "$NS" rollout status deployment/"$REL"-api --timeout=5m
-  kubectl -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" exec -i deploy/"$REL"-api -- koinon-api keys import --yes
+  srck -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" exec -i deploy/"$REL"-api -- koinon-api keys import --yes
   kubectl -n "$NS" scale deployment/"$REL"-api --replicas=0
   kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance=$REL,app.kubernetes.io/component=api --timeout=5m
 else
-  kubectl -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" apply -f -
+  srck -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" apply -f -
+fi
+# The gateway recipient key, as backup-gateway-key and restore-gateway-key do it, named after the target's Secret.
+GWKEY=${GWKEY:-$REL-gateway-recipient-key}
+SRC_GWKEY=${SRC_GWKEY:-$SRC_REL-gateway-recipient-key}
+if srck -n "$SRC_NS" get secret/"$SRC_GWKEY" > /dev/null 2>&1; then
+  AS=system:serviceaccount:$NS:${GWADMIN:-$REL-gateway-key-admin}
+  verb=create
+  if kubectl -n "$NS" get secret/"$GWKEY" > /dev/null 2>&1; then verb=replace; fi
+  srck -n "$SRC_NS" get secret/"$SRC_GWKEY" -o go-template='apiVersion: v1{{"\n"}}kind: Secret{{"\n"}}metadata:{{"\n"}}  name: '"$GWKEY"'{{"\n"}}  labels:{{"\n"}}{{range $k, $v := .metadata.labels}}    {{$k}}: {{printf "%q" $v}}{{"\n"}}{{end}}type: Opaque{{"\n"}}data:{{"\n"}}{{range $k, $v := .data}}  {{$k}}: {{$v}}{{"\n"}}{{end}}' | kubectl -n "$NS" "$verb" --as="$AS" -f -
 fi
 ```
 
@@ -280,23 +400,36 @@ wrong keys shows in the start-up log and in `keys status`.
 
 ### 4. Start, held
 
-Scale the components back to the replica counts in your values (`helm -n koinon get values koinon`).
-The default is one each. Start the API and reconciler first, then agentd. All three log
-"restore-hold" and report `koinon_restore_hold 1` on `/metrics`:
+The block reads `koinon-replicas.txt`, which the stop step wrote, and scales the API, the reconciler,
+agentd and (when it exists) `koinon-mcp-gateway` back to those counts. It fails with "run stop in this
+directory first" when the file is missing. The counts matter: with fewer `koinon-api`, reconciler or
+`koinon-mcp-gateway` copies than the chart expects, new MCP credentials stay in envelope v1. Start the API
+and reconciler first, then agentd. The API, the reconciler and agentd log "restore-hold" and report
+`koinon_restore_hold 1` on `/metrics`. `koinon-mcp-gateway` also starts held: `/readyz` answers 200,
+and the MCP and model paths refuse requests with 503:
 
 ```sh e1=start
 NS=${NS:-koinon}
 REL=${REL:-koinon}
-kubectl -n "$NS" scale deployment/"$REL"-api deployment/"$REL"-reconciler --replicas=1
+# Each Deployment goes back to the replica count that stop noted in koinon-replicas.txt. The MCP credential format
+# gate counts the copies: with fewer koinon-api, reconciler or koinon-mcp-gateway copies than the chart expects, new
+# MCP credentials stay in envelope v1.
+test -s koinon-replicas.txt || { echo "koinon-replicas.txt is missing: run stop in this directory first" >&2; false; }
+replicas() { awk -v d="$1" '$1 == d {print $2}' koinon-replicas.txt; }
+kubectl -n "$NS" scale deployment/"$REL"-api --replicas="$(replicas api)"
+kubectl -n "$NS" scale deployment/"$REL"-reconciler --replicas="$(replicas reconciler)"
 kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconciler --timeout=5m
-kubectl -n "$NS" scale deployment/"$REL"-agentd --replicas=1
+kubectl -n "$NS" scale deployment/"$REL"-agentd --replicas="$(replicas agentd)"
 kubectl -n "$NS" rollout status deployment/"$REL"-agentd --timeout=5m
+if kubectl -n "$NS" get deployment/"$REL"-mcp-gateway > /dev/null 2>&1; then
+  kubectl -n "$NS" scale deployment/"$REL"-mcp-gateway --replicas="$(replicas mcp-gateway)"
+fi
 ```
 
 With Helm or GitOps, do not run the start block above or the `set env` command from step 1 (you still need step 1's scale-down). The chart value
-`restoreHold: true` is already set (before step 3), so the three Deployments start held. The chart sets the
+`restoreHold: true` is already set (before step 3), so the Deployments start held. The chart sets the
 replica counts, so the hold upgrade of step 3 brought them back and the key block then scaled the API to 0:
-**run the same hold upgrade again** (with `--wait`) to start all three, still held. Do not set the hold before
+**run the same hold upgrade again** (with `--wait`) to start them all, still held. Do not set the hold before
 step 2 ends: an upgrade earlier would start them against a database that step 2 replaces. A GitOps controller with
 self-heal would undo a `kubectl scale`. Set it back to `false` to release. Do
 not mix the two ways: a variable set with `kubectl set env` is not in the chart, so a Helm upgrade
@@ -332,7 +465,7 @@ held: it reads the bucket and writes the checkpoint list, and touches no sandbox
 
 The install is held, so you can look at it before it acts.
 
-1. `kubectl -n koinon get pods`: the three Deployments and the gateway are Ready.
+1. `kubectl -n koinon get pods`: the API, the reconciler, agentd and `koinon-mcp-gateway` are Ready.
 2. `kubectl -n koinon exec deploy/koinon-api -- koinon-api keys status` lists the keys, marks the
    active one and prints no warning about a missing key or a fingerprint that differs.
 
@@ -363,6 +496,22 @@ It exits 1 when a value does not open. `unknown_kek` means the key backup lacks 
 the value: apply the backup that holds it (step 3) and run it again. `open` means the key is there
 but the value does not open, so the database and the keys come from different installs.
 
+Then check the gateway key. `koinon-mcp-gateway` is ready only when it holds the private key of every
+key row that is not retired and each key matches its public row, so every MCP credential sealed to
+those keys opens. The block waits up to 5 minutes, prints no key material and skips an install without
+that Deployment. If it does not become ready, the Secret is missing or wrong: `restore-gateway-key` did
+not run, or the backup is of another wrapping key.
+
+```sh e1=verify-gateway-key
+NS=${NS:-koinon}
+REL=${REL:-koinon}
+# koinon-mcp-gateway is ready only when it holds the private key of every key row that is not retired and each
+# matches its public row: then every MCP credential sealed to those keys opens. It prints no key material.
+if kubectl -n "$NS" get deployment/"$REL"-mcp-gateway > /dev/null 2>&1; then
+  kubectl -n "$NS" rollout status deployment/"$REL"-mcp-gateway --timeout=5m
+fi
+```
+
 Then look at the backlog: sign in and see the queued and running runs, and the schedule triggers with
 their next due times. Runs that were running when the backup was taken are `running` with an expired
 lease; they wait for the release.
@@ -388,18 +537,35 @@ act: the DBOS runtime starts and recovers the workflows that were pending in the
 again on their next due time (a schedule that came due while the install was down fires once), agentd
 claims runs and takes over the expired leases, and the reconciler converges the sandboxes.
 
+For example: `CHART=oci://ghcr.io/stateracloud/charts/koinon HELM_ARGS="--version <installed-version> -f values.yaml"`.
+
 ```sh e1=release
 NS=${NS:-koinon}
 REL=${REL:-koinon}
+# A hold that the chart set (restoreHold=true, as in values-restore.yaml) is released by the chart: it also mounts the
+# deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
+# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
+# A hold that the hold block set with `set env` is cleared by unsetting the variable.
+# The values are read first: a failing `helm get values` stops the block (set -e) instead of taking the else branch.
+vals=$(helm -n "$NS" get values "$REL" --all)
+if grep -qE '^restoreHold: "?true"?$' <<<"$vals"; then
+  helm upgrade "$REL" "${CHART:?set CHART to the chart this install uses: its restoreHold=true can only be released by helm}" \
+    -n "$NS" --reuse-values --set restoreHold=false ${HELM_ARGS:-} --wait --timeout 10m
+fi
+# A hold that both routes set is released by both: unsetting an absent variable changes nothing.
 kubectl -n "$NS" set env deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd KOINON_RESTORE_HOLD-
 kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd --timeout=5m
 ```
 
-Start a run to prove that a stored provider key is decrypted. If you held the install with the chart
-value, set `restoreHold: false` and upgrade instead (`helm upgrade <release> <chart> --version <installed-version> -n <namespace> --reuse-values --set
-restoreHold=false --wait`). With `gateway.mode: standalone` a held install runs a gateway that is ready
-but refuses every request, and `kubectl set env` does not change it, so release a chart-held install
-with the upgrade.
+The block reads the chart values of the release. When `restoreHold` is true it runs the `helm upgrade`
+itself, so set `CHART` to the chart you installed with (a path, or `oci://ghcr.io/stateracloud/charts/koinon`)
+and `HELM_ARGS` to the other arguments, for example `--version <installed-version> -f values.yaml`. It
+fails with a message when `CHART` is unset. A hold that the chart set also mounts the deny-all gateway
+config and passes `--restore-hold` to the gateway, and `kubectl set env` changes none of that, so the
+chart value is the one that counts for a chart-held install. The block then always unsets the variable
+and waits for the rollout, so a hold set both ways is released both ways.
+
+Start a run to prove that a stored provider key is decrypted.
 
 ### What the release does to the install
 
@@ -468,6 +634,8 @@ certificate and install the same chart version with your values, as in the
 [Quickstart](/docs/start/quickstart/#2-install). Then follow the Restore steps above from step 1. Apply the key
 backup before the first start, if you can: a new install makes its own key Secret on first start,
 and step 3 merges yours into it: the backup's keys are added, the new install's first key stays in the Secret, and the backup's active key becomes active.
+The gateway key backup goes with it, but apply it with `restore-gateway-key` after `restore-db`, not before
+the first start: the guard refuses a plain `kubectl apply`. On a KMS, use the same wrapping key.
 
 Then decide about the install mark. If the new install **replaces** the old one on the same OpenShell
 gateway, stop the old install first (scale its Deployments to zero or uninstall it). Two running
@@ -590,8 +758,8 @@ still holds objects. There is no `--delete-orphans` yet.
 
 ## What to automate, and what is not covered
 
-An automated job runs the same commands on a schedule: a `pg_dump --format=custom` and a `keys export`
-taken together, stored away from the cluster, with the fingerprint check after each. A CNPG
+An automated job runs the same commands on a schedule: a `pg_dump --format=custom`, a `keys export` and
+the gateway key export taken together, stored away from the cluster, with the fingerprint check after each. A CNPG
 `ScheduledBackup` or your provider's snapshots are the equivalent for the database alone; they still
 need the key backup beside them.
 
