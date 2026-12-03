@@ -43,7 +43,7 @@ The quickstart and the backup-restore page show shell commands in fenced blocks 
 `sh e1=<name>`. The Koinon repository tests exactly these commands in its end-to-end test, so it owns
 them. `hack/commands-check.sh` fetches the Koinon release named in `koinon.ref` and checks that:
 
-- the quickstart's blocks are valid shell and equal `test/e2e/quickstart.golden.sh`;
+- the quickstart's blocks are valid shell and equal `test/e2e/commands/quickstart.e1`;
 - the backup-restore page's blocks are valid shell, equal command for command the blocks of the guide
   that `test/e2e/backup-restore.sh` runs, and are exactly the blocks that script runs by name.
 
