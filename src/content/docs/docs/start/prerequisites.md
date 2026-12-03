@@ -10,26 +10,30 @@ Koinon installs with one Helm chart. The chart does not install its prerequisite
 checks for them first (the preflight, see below) and fails with a clear message when one is missing.
 
 The versions below are the ones the preflight (`internal/preflight`) and the end-to-end test use. The script
-[`test/e2e/kind/up.sh`](https://github.com/stateracloud/koinon/blob/main/test/e2e/kind/up.sh)
-installs all of them on a kind cluster. A check in CI keeps this page and that script in step.
+[`test/e2e/kind/up.sh`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/test/e2e/kind/up.sh)
+installs the cluster parts on a kind cluster. The test then installs Agent Substrate with the
+installer step of [Install Agent Substrate](/docs/start/substrate/). A check in CI keeps this page and the
+release in step.
 
 | Prerequisite | Version | Needed for |
 | --- | --- | --- |
-| Kubernetes | 1.30 or newer; tested on 1.37 | Everything. The chart requires 1.30 (`kubeVersion`), where ValidatingAdmissionPolicy v1 is GA. The end-to-end test runs `kindest/node:v1.37.0`. |
-| Agent Sandbox | v1.0.10 | The sandbox objects. The preflight needs a controller image tagged `v1.0.x`. |
-| OpenShell gateway | 0.1.7 | Creating and running sandboxes. |
-| A sandbox RuntimeClass | `kata`, or `runc` on kind | Isolation. The default is `kata` (ADR 0045). |
+| Kubernetes | 1.37 or newer | Everything. Agent Substrate needs 1.37, and the preflight fails below it. The chart itself accepts 1.30 (`kubeVersion`), where ValidatingAdmissionPolicy v1 is GA. The end-to-end test runs `kindest/node:v1.37.0`. |
+| Agent Substrate | v1.0.1 (commit `20778a6dbb01f13024642851bb592bf67c9fec05`) | Creating and running sandboxes. Install it with `koinon-api substrate install` ([Install Agent Substrate](/docs/start/substrate/)). The preflight accepts only this version. |
 | CloudNativePG | 1.30.1 | The database, when `postgres.mode` is `cnpg` (the default). |
 | Postgres | 18 or newer | The database, when `postgres.mode` is `external`. |
-| A NetworkPolicy engine | kube-network-policies v1.1.2 on kind | Koinon's NetworkPolicies. |
+| A NetworkPolicy engine | kube-network-policies v1.1.2 on kind | Koinon's NetworkPolicies and the fences of the Substrate namespaces. |
+| A StorageClass | a default class, or one you name | The volumes of the Substrate object store and database, and of CloudNativePG. |
 | Helm | 4.3.1 | `helm install`. |
 
-You also need `kubectl`, `jq` and a GitHub account that can create a GitHub App.
+You also need `kubectl`, `jq` and a GitHub account that can create a GitHub App. The Substrate installer
+step also needs git and Go on the host where you run it.
 
 ## Kubernetes and a NetworkPolicy engine
 
-Use a cluster at version 1.30 or newer that enforces NetworkPolicy. The chart refuses to install on an older one (`kubeVersion` in `Chart.yaml`), because the admission policy needs ValidatingAdmissionPolicy v1. Koinon is tested on 1.37, so prefer that version when you can. The preflight warns, and does
-not fail, when it cannot show enforcement. The chart uses standard NetworkPolicy only. It needs no
+Use a cluster at version 1.37 or newer that enforces NetworkPolicy. Agent Substrate needs 1.37, so the
+preflight fails on an older cluster. The chart's own floor is 1.30 (`kubeVersion` in `Chart.yaml`), because
+the admission policy needs ValidatingAdmissionPolicy v1. The NetworkPolicy probe of the preflight warns, and
+does not fail, when it cannot show enforcement. The chart uses standard NetworkPolicy only. It needs no
 CNI-specific feature.
 
 On a laptop, use kind v0.33.0. Its default node image is `kindest/node:v1.37.0`. kind's own network
@@ -58,8 +62,10 @@ The end-to-end test also pins the operator image to digest
 Postgres image (18.6) by digest in `values.yaml`.
 
 With an external Postgres, create one libpq URI per role in a Secret and name it in
-`postgres.external.secretName`. The roles are `migrate`, `api`, `reconciler` and `agentd`. The
-migrate role owns the schema. The other roles need only DML, except that the `api` login role must
+`postgres.external.secretName`. The roles are `migrate`, `api`, `reconciler`, `agentd` and `mcpgateway`
+(the login of koinon-gateway), and, while the gateway recipient key is on (the default), `gwkeyadmin` and
+`reseal`. The last three need group roles; see [the gateway key](/docs/operate/gateway/#the-gateway-key).
+The migrate role owns the schema. The other roles need only DML, except that the `api` login role must
 also be a member of a `koinon_install_audit_writer` group role, which is the only role that may write
 the install audit chain (ADR 0100). An administrator creates it once, before the first migration (the
 migrate role usually has no `CREATEROLE`; without the role the migrate Job fails before it migrates
@@ -91,155 +97,55 @@ SELECT` on its sequences. The Job grants these to a role named `koinon_app` when
 external roles, grant them yourself after the first migration. Without `api.durable.enabled` the
 Job does not touch the `dbos` schema and needs no database-level privilege.
 
-## Agent Sandbox
+## Agent Substrate
 
-```sh
-curl -fsSL -o agent-sandbox.yaml https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.10/sandbox-with-extensions.yaml
-echo "7cc1eca2fb45844b0ec0c35fc975340dc01af2994301ffa8bf05db1ad1e397ee  agent-sandbox.yaml" | shasum -a 256 -c -
-kubectl apply --server-side -f agent-sandbox.yaml
-kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=180s
-```
+Koinon runs every sandbox on Agent Substrate. Substrate is a prerequisite and not part of the chart.
+Install it after the cluster parts above and before `helm install`: see
+[Install Agent Substrate](/docs/start/substrate/). That page also has the points that the install does not
+check and that you must do before the first sandbox: encryption of the snapshot bucket, who holds its
+credential, the size of the snapshot store, and a disk and a backup of its own for the Substrate database.
 
-## RuntimeClass
+Substrate needs these on the nodes. The installer checks them with probe pods:
 
-Koinon runs sandboxes under the RuntimeClass named in `openshell.runtimeClassName`. The default is
-`kata`. Kata puts each sandbox in its own small VM. Use it anywhere you can. Install it the way your
-distribution documents (on Talos, the `kata-containers` extension).
+- `user.max_user_namespaces` above 0 on each node that runs gVisor sandboxes;
+- a service-account issuer that pods can reach;
+- for a microVM pool only: `/dev/kvm`, `/dev/net/tun`, `/dev/vhost-vsock` and `/dev/vhost-net` on the node;
+- a filesystem of its own at `/var/lib/ate` on each worker node (only a warning when it is missing).
 
-OpenShell only attaches RuntimeClasses that carry the label `openshell.ai/sandbox-attachable`. Label
-yours if it does not have it.
-
-### Kata memory and `overhead.podFixed`
-
-A Kata RuntimeClass must set `overhead.podFixed` for memory and cpu. This section says why.
-
-Kata starts a VM for each sandbox. The setting `default_memory` is the RAM of the guest. The host
-charges this RAM only when the guest touches it. The guest gets `default_memory` plus the memory
-limits of the containers.
-
-`overhead.podFixed` is the cost of one sandbox beyond its container limits. This cost is the guest
-kernel, `kata-agent`, the shim, the VMM and `virtiofsd`. Kubernetes adds `podFixed` to the pod
-cgroup limit. It also adds `podFixed` to the view of the scheduler and of ResourceQuota. `podFixed`
-does not need to cover `default_memory`.
-
-The `kata-deploy` defaults are a good start:
-
-| Handler | memory | cpu |
-| --- | --- | --- |
-| Cloud Hypervisor (`kata` on Talos) | `130Mi` | `250m` |
-| QEMU | `320Mi` | `250m` |
-
-If you set `enable_mem_prealloc` or use hugepages, the host charges the whole guest at boot. Then
-`podFixed` must also cover `default_memory`.
-
-Measure the real cost under load, and raise the values if needed. Take the memory of the pod
-cgroup (`memory.current`) and subtract the nominal VM size. The
-[Kata sizing guide for sandbox overhead](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/how-to-size-sandbox-overhead-runtime-rs.md)
-explains how to measure it (see also the links below).
-
-Without `overhead.podFixed`:
-
-- The scheduler and ResourceQuota count too little for every `vm` sandbox.
-- A guest that is bigger than its pod cgroup can get the VMM OOM-killed.
-- Without a cpu value, the work of the guest kernel and of the VMM comes out of the cpu limit of
-  the workload.
-
-The preflight warns when memory or cpu is missing. The warning does not fail the install. Here
-`<handler>` is the handler of your RuntimeClass. The message is one of these three:
-
-```text
-handler <handler> has no overhead.podFixed memory and cpu: the scheduler and ResourceQuota undercount every vm sandbox by its VM's fixed cost, and a sandbox near its memory limit can get the VMM OOM-killed (ADR 0075)
-handler <handler> has no overhead.podFixed memory: the scheduler and ResourceQuota undercount every vm sandbox by its VM's fixed memory, and a sandbox near its memory limit can get the VMM OOM-killed (ADR 0075)
-handler <handler> has no overhead.podFixed cpu: the scheduler and ResourceQuota undercount every vm sandbox by its VM's fixed cpu, and the guest kernel's and VMM's work comes out of the workload's cpu limit, so a busy sandbox is throttled (ADR 0075)
-```
-
-The preflight also prints the values to start from.
-
-References:
-
-- [Kubernetes: Pod Overhead](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-overhead/)
-  and [KEP-688](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/688-pod-overhead).
-- [Kata Containers: RuntimeClass setup with containerd](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/how-to-use-k8s-with-containerd-and-kata.md).
-
-kind has no VM runtime. For a throwaway cluster, use `runc` and say so in your values (the
-[quickstart](/docs/start/quickstart/) shows how):
-
-```sh
-kubectl apply -f - <<'YAML'
-apiVersion: node.k8s.io/v1
-kind: RuntimeClass
-metadata:
-  name: runc
-  labels:
-    openshell.ai/sandbox-attachable: "true"
-handler: runc
-YAML
-```
-
-`runc` shares the node's kernel with the sandbox. Do not use it for real work.
-
-## OpenShell gateway
-
-Install the OpenShell chart, pinned by version and digest. The values file is the one the
-end-to-end test uses,
-[`test/e2e/kind/openshell-values.yaml`](https://github.com/stateracloud/koinon/blob/main/test/e2e/kind/openshell-values.yaml).
-Set `server.defaultRuntimeClassName` in it to your RuntimeClass.
-
-```sh
-helm upgrade --install openshell \
-  "oci://ghcr.io/nvidia/openshell/helm-chart@sha256:3e5998c749390a6be3a4f553e52e488b6f692e19be7b8bf681a26285d1e18901" \
-  --version 0.1.7 --namespace openshell --create-namespace \
-  -f openshell-values.yaml --wait --timeout 5m
-```
-
-The chart generates a client certificate Secret, `openshell-client-tls`, in the `openshell`
-namespace. The [quickstart](/docs/start/quickstart/) copies it into Koinon's namespace.
-
-OpenShell 0.1.7 pulls its supervisor image from `ghcr.io/nvidia/openshell/supervisor:0.1.7`. Koinon's
-admission policy allows exactly that image. If you pull it through a mirror, set the OpenShell chart's
-`global.image.registry` to the mirror followed by `/nvidia` (its image paths are `openshell/...`, and its
-default is `ghcr.io/nvidia`) and Koinon's `global.imageRegistry` or `global.registryMirrors` to
-the same place, and the two agree; otherwise list your reference in `sandboxPolicy.supervisorImages`.
-The policy also lets a supervisor pod carry only the gateway's own ServiceAccount token, with a lifetime of
-at most `sandboxPolicy.supervisorTokenMaxSeconds` (default 3600, OpenShell's default). If you set
-`OPENSHELL_K8S_SA_TOKEN_TTL_SECS` on the gateway above 3600, raise `sandboxPolicy.supervisorTokenMaxSeconds`
-to match, or no sandbox can start.
-For a private registry, set `server.sandboxImagePullSecrets` on the OpenShell release. See
-[Private registries and mirrors](/docs/operate/private-registries/).
-
-Koinon needs OpenShell's `gatewayId` (its chart default is `openshell`) as `openshell.gatewayId`: workspace
-namespaces are named `openshell-<gatewayId>-<workspace>`, and the sandbox observer reads sandbox pods there.
-The sandbox admission policies are keyed on it too: they bind only to namespaces labelled
-`openshell.ai/gateway-id=<openshell.gatewayId>` (`sandboxPolicy.scopeToGateway`, default true). If the value differs
-from the gateway's real `gateway_id`, the policies would match no sandbox namespace, so the preflight fails.
-The observer is a small cluster-scoped grant, on by default: the reconciler may create one RoleBinding per
-workspace namespace and bind one ClusterRole (`get` on pods and Sandboxes), fenced by a ValidatingAdmissionPolicy.
-Platform teams that refuse it set `sandboxObserver.enabled: false`; see
-[Agent health](/docs/operate/agent-health/#how-koinon-finds-the-cause).
+The isolation tier of a sandbox comes from its runtime class. The reconciler puts
+`execution.runtimeClassName` on every sandbox, and `execution.substrate.runtimeClassTiers` maps a class to a
+tier. A class without an entry gets `execution.substrate.defaultTier` (default `hardened`, gVisor). The chart
+refuses the `vm` tier on a worker pool that is not `microvm`. On kind, the quickstart sets the `dev` tier.
 
 ## The preflight
 
-`helm install` runs a pre-install Job, `koinon-api preflight`. It fails the release when it finds
-any of these:
+`helm install` runs a pre-install Job, `koinon-api preflight` with `--substrate-probes=false`. It fails the
+release when it finds any of these:
 
-- Agent Sandbox is missing, or its controller image is not `v1.0.x`.
-- The OpenShell gateway is not reachable at `openshell.address`, or its version is not 0.1.7.
-- The RuntimeClass in `openshell.runtimeClassName` does not exist.
-- OpenShell's gateway ConfigMap (`preflight.openshell.namespace` and `.configMap`, default `openshell/openshell-config`) cannot be read or has no `gateway.toml` while a supervisor image is configured, which the chart always does.
-- `openshell.gatewayId` differs from the gateway's `gateway_id` while `sandboxPolicy.enabled` and `sandboxPolicy.scopeToGateway` are true: the admission policies would apply to no sandbox.
+- The cluster runs Kubernetes below 1.37.
+- The Substrate CRDs are missing.
+- `ate-api-server` in `execution.substrate.namespace` (default `ate-system`) is missing, not ready, or not the
+  pinned release.
+- The atenet router does not allow the atenet client, or does not allow Koinon's agentd.
+- No live ClusterTrustBundle of Substrate's signer holds a certificate, when `execution.substrate.caSecret`
+  is empty (the default).
 - The CloudNativePG operator is missing (when `postgres.mode` is `cnpg`).
-- The agentgateway `GatewayClass`, its `agentgateway.dev` CRDs or a v1.7.x controller are missing (when `gateway.mode` is `kubernetes`; see [Gateway modes](/docs/operate/gateway-modes/)).
 
-It warns, and does not fail, when Kata guest seccomp is off (ADR 0048), when your cluster does
-not enforce NetworkPolicy, or when
-`sandboxObserver.enabled` is false. (A `gatewayId` mismatch only warns when `sandboxPolicy.scopeToGateway` is false.) Turn the seccomp probe off with `preflight.seccompProbe.enabled: false`
-on `runc`, where it does not apply.
+It does not run the probe pods of the installer (issuer, node devices, user namespaces, the `/var/lib/ate`
+filesystem), because a hook must not create a namespace. It shows those checks as warnings. It also warns,
+and does not fail, when your cluster does not enforce NetworkPolicy.
+
+The chart also refuses to render without `execution.substrate.allowUnhardened: true`. The Substrate overlay
+of the harness image has not yet run in a real Substrate actor with recorded probe results. The
+[quickstart](/docs/start/quickstart/) sets the value.
 
 ## Koinon's images and chart
 
 Each release tag publishes the images and the chart to `ghcr.io/stateracloud/koinon`
-(`api`, `reconciler`, `agentd`, `sandbox` (the OpenCode harness image), and the chart at
-`oci://ghcr.io/stateracloud/koinon/charts/koinon`). The packages are public and signed, so you pull them
+(`api`, `reconciler`, `agentd`, `gateway`, `sandbox` (the OpenCode harness image), `sandbox-substrate` (the harness
+image with the Substrate guest parts, which sandboxes run), and the chart at
+`oci://ghcr.io/stateracloud/koinon/charts/koinon`). The published chart carries the digest of the
+`sandbox-substrate` image of its release. The packages are public and signed, so you pull them
 without credentials. The
 [quickstart](/docs/start/quickstart/#get-koinon) shows how to install from a release, and how to build the images
 yourself instead.

@@ -42,7 +42,7 @@ as estimated and counts it toward budgets. The cost of a run or task says how ma
 were estimated. Estimates tend to run high.
 
 **Flagged requests** lists the prices behind requests that deserve a look, with a filter by period, reason and
-model: the cost differs from the gateway's by more than 1%, the provider reported no usage, an
+model: the provider reported no usage, an
 estimated output was cut at the largest output, or the stored price could not be used. A flag does not change
 what was charged.
 
