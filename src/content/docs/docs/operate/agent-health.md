@@ -35,8 +35,19 @@ sandbox and starts the count again.
 ## A sandbox that stopped or failed
 
 A sandbox can also fail or end on its own (its main process exits, or the platform reports an error).
-When no run of the agent is running, Koinon deletes it and creates a new one on its next pass, the same
-way as for a stuck sandbox; the audit log records it as a sandbox recreation. Runs that need the sandbox
+
+A Substrate sandbox that crashes, or whose guest front stays silent, is first **reverted** to its last
+snapshot. Three failed front checks in a row over 30 seconds start a revert, and a sandbox can be reverted
+3 times per hour. The run gets the note `run.sandbox_reverted` on its timeline, with the time of the
+snapshot: the writes after it are lost. When fronts on more than one worker are silent at the same time,
+or 3 or more fronts that are at least 55% of the checked fronts, the reconciler reverts none of them,
+because a router or network failure is the likely cause. It then sets
+`koinon_reconciler_front_breaker_open` to 1, and the chart alert `KoinonSandboxFrontsSilentAcrossFleet`
+fires.
+
+A sandbox that fails in another way, or ends, is not reverted. When no run of the agent is running,
+Koinon deletes it and creates a new one on its next pass, the same way as for a stuck sandbox; the audit log records it as a sandbox
+recreation. Runs that need the sandbox
 meanwhile wait for the new one (up to the sandbox timeout). These recreations count toward the same limit of three in 24 hours: when
 a sandbox fails again after that, Koinon does not recreate it but marks the agent **unhealthy**, with
 the reason "the sandbox kept failing" and the last failure, and you resume it as described above. A failure that persists, such as an image that cannot be pulled, ends this way after three recreations.
@@ -56,7 +67,8 @@ cause from the sandbox's last condition:
 
 - **the image could not be pulled** (a missing tag, a registry that refuses or cannot be reached);
 - **the cluster's admission policy refused the sandbox**;
-- **no node can run the sandbox** (more CPU or memory than any node has, a taint nothing tolerates);
+- **no node can run the sandbox** (more CPU or memory than any node has, a taint nothing tolerates, or no
+  Substrate worker with room until the cap);
 - **a container in the sandbox keeps crashing** (`CrashLoopBackOff`);
 - **a container in the sandbox could not be created** (`CreateContainerConfigError`, for example a Secret it mounts that is missing, or `CreateContainerError`);
 - **the cause is unknown**.
@@ -64,49 +76,23 @@ cause from the sandbox's last condition:
 The run's failure message carries the detail, for example the registry's own error for an image that
 cannot be pulled.
 
+When no Substrate worker has room, the agent shows **Waiting for a free worker** while it waits. This is
+not a failure until the cap: the run stays in the queue and starts when a worker has room
+([Worker capacity](/docs/operate/sandbox-resources/#worker-capacity)).
+
 ### How Koinon finds the cause
 
-OpenShell reports a sandbox that cannot start only as `ConfigurationPending`, and in the mode Koinon
-uses it forwards no Kubernetes events, so an image that cannot be pulled would look like any slow start.
-To tell them apart, the **sandbox observer** in koinon-reconciler reads the sandbox's pod, and only when
-OpenShell's reason says nothing (`ConfigurationPending`, `DependenciesNotReady` or `SchedulingGated`).
-It reads the pod, or the Agent Sandbox object when the pod does not exist, by name and with `get` only:
-no listing, no watching, no secrets. What it finds replaces the sandbox's recorded reason and message.
+Substrate runs the sandboxes inside worker pods in the worker namespace (`ate-workers`). To name the cause
+of a sandbox that does not start, the **worker observer** in koinon-reconciler reads that namespace: the
+worker pods, their events, the Deployments and ReplicaSets that Substrate's controller applies, and the
+WorkerPools. It has a Role there with `get`, `list` and `watch` only: no write, no Secret, no exec and no
+log.
 
-It is on by default (`sandboxObserver.enabled`). The chart gives the reconciler a role that can create one
-RoleBinding in each OpenShell workspace namespace and bind one ClusterRole (`get` on pods and Sandboxes),
-and a ValidatingAdmissionPolicy that allows nothing else: only namespaces labelled
-`openshell.ai/managed-by=openshell` and `openshell.ai/gateway-id=<openshell.gatewayId>`, with a fixed name,
-role and subject. [ADR 0078](https://github.com/stateracloud/koinon/blob/main/docs/adr/0078-sandbox-observer.md)
-has the objects and the reasoning. The chart refuses to render the observer without `sandboxPolicy`.
-
-Set `openshell.gatewayId` to the `gatewayId` of your OpenShell release (the default, `openshell`, is its
-default too): OpenShell names a workspace's namespace `openshell-<gatewayId>-<workspace>`. The preflight
-compares it with the gateway's configuration and warns when they differ. With a wrong ID the cluster refuses
-the RoleBinding, `koinon_reconciler_sandbox_observer_errors_total{reason="forbidden"}` rises, and the cause
-stays unknown.
-
-Platform teams that do not want the extra grant set `sandboxObserver.enabled: false`. The chart then renders
-none of it, the reconciler reads nothing, and the preflight warns that an unpullable image or a crash loop
-will show as **the cause is unknown**. Everything else, including the wait cap and the unhealthy mark, works
-the same. The observer goes away once OpenShell reports pod failures itself.
-
-**Upgrading with `sandboxPolicy.enabled: false`.** The observer's RoleBinding policy is what limits its grant, so the chart
-refuses to render `sandboxObserver.enabled` (the default) without `sandboxPolicy.enabled`, or without a `Deny` entry in
-`sandboxPolicy.validationActions`. If you turned the sandbox policy off, also set `sandboxObserver.enabled: false` before you
-upgrade. The error names both settings.
-
-**Turning the observer off later.** The reconciler does not delete what it made. The RoleBindings stay in the workspace
-namespaces, harmless once the ClusterRole is gone (they point at nothing) and reused if you turn the observer on again. To
-remove them:
-
-```sh
-kubectl delete rolebinding --all-namespaces -l koinon.dev/sandbox-observer=true
-```
-
-A sandbox pod can also fail because of the supervisor pod OpenShell starts next to it (for example a supervisor image that
-cannot be pulled). The observer reads that pod too, by name, when the workload pod says nothing; the detail then starts with
-"supervisor pod:".
+It is on by default. It is an ordinary Role and RoleBinding that the chart applies with the worker
+namespace, so the reconciler needs no right to create RoleBindings. Platform teams that do not want the
+grant set `execution.substrate.workerObserver.enabled: false`. Then a cause that only the worker namespace
+shows appears as **the cause is unknown**. Everything else, including the wait cap and the unhealthy mark,
+works the same.
 
 The agent is marked **unhealthy** with that reason, the org admins get a notification, every task
 with a run waiting on the agent gets a note, and admins and owners see an item for the agent in the
