@@ -9,7 +9,8 @@ audience: [operator]
 Koinon runs a lot of images. Three are Koinon's own, and the rest come from other projects. An
 air-gapped or locked-down cluster needs two things: credentials to pull from a private registry, and
 a way to pull everything through one internal registry. The chart has a value for each. The sandbox
-pods are the exception: OpenShell creates them, so you set their pull secret on the OpenShell release.
+images are the exception: Agent Substrate's node agent (atelet) pulls them, through one image source
+that has its own values (see [Sandbox images](#sandbox-images)).
 
 ## Values
 
@@ -57,10 +58,14 @@ Values may carry a path prefix. With `--set`, escape the dots in a host key:
 | --- | --- |
 | `api`, `reconciler`, `agentd` | the three Deployments |
 | `api` | the migrate, ensure-secrets and preflight Jobs, and the preflight probe pods (`--probe-image`) |
-| `sandbox` and any other harness image | `harnesses.*.image`: the reconciler gives it to OpenShell as the sandbox image |
-| agentgateway | `gateway.standalone.image`, in standalone mode |
+| `gateway` | the two koinon-gateway Deployments (model and MCP) |
 | PostgreSQL | `postgres.cnpg.imageName` (the CNPG `Cluster`), in cnpg mode |
-| OpenShell's supervisor image | the default `sandboxPolicy.supervisorImages`, see below |
+| Zot | `execution.substrate.imageCache.image`, the image cache |
+| Substrate worker | `execution.substrate.workerPool.workerImage`, or the pinned `ghcr.io/agent-substrate/substrate/ateworker-<class>:v1.0.1` |
+
+The harness images (`sandbox-substrate` and any other harness) are not in this list. The
+`global.*` values rewrite only the images of the chart's own pods. The sandbox images have a rewrite of
+their own (next section).
 
 `image.registry` is the upstream the Koinon images are published at, `ghcr.io/stateracloud/koinon`. The rewrite
 starts from it, so leave it at its default when you use `imageRegistry` or `registryMirrors`. If you
@@ -79,51 +84,73 @@ without a mirror setting, nothing is rewritten and that keeps working.
 
 Check a reference by hand before you rely on it: `docker pull <rewritten reference>`.
 
-## Sandboxes: set the pull secret on OpenShell
+## Sandbox images
 
-The workload pod and the supervisor pod of every sandbox are created by OpenShell and the Agent
-Sandbox controller. Koinon's sandbox API has no pull-secret field, and the chart does not copy
-Secrets into sandbox namespaces or change ServiceAccounts there. OpenShell does this itself. On the
-**OpenShell** release, set:
+Substrate's node agent, atelet, pulls the image of every sandbox. The Substrate namespaces have no route to
+the internet, so atelet pulls from one image source only. By default this is the image cache of the chart:
+a Zot pull-through registry in Koinon's namespace (`execution.substrate.imageCache`, on by default).
 
-```yaml
-server:
-  # Secrets in the OpenShell namespace. For every sandbox the gateway copies them into the sandbox's
-  # workspace namespace and puts them in imagePullSecrets of both pods.
-  sandboxImagePullSecrets:
-    - name: regcred
+- **The rewrite.** The Substrate driver changes the registry of each sandbox image to
+  `<release>-imagecache.<namespace>.svc:5000/<host>/...`. It keeps the path, the tag and the digest.
+  atelet checks the digest, so the cache cannot change the content of an image.
+- **The upstreams.** The cache pulls only from the hosts in `imageCache.upstreams` (default `ghcr.io`,
+  `docker.io` and `quay.io`), on port 443. A sandbox image on another host is not rewritten, and atelet
+  cannot pull it. To add a host, add an entry with its `host` and `url`. A registry on plain HTTP needs
+  `allowHTTP: true`, and a registry in a private range or on another port also needs a rule in
+  `imageCache.egress.extra` (`{cidr: <range>, port: <port>}`).
+- **TLS.** The ensure-secrets hook Job makes the certificate of the cache (Secret
+  `<release>-imagecache-tls`), or you give your own in `imageCache.tls.existingSecret`. The hook Job
+  `<release>-imagecache-ca` copies its CA into the ConfigMap `ate-system/koinon-imagecache-ca`, and the
+  Substrate installer makes atelet trust that ConfigMap. After a change of the CA, run `helm upgrade` at
+  once: until then every pull through the cache fails with `x509: certificate signed by unknown authority`.
+- **Choose the name once.** The rewritten image name is part of the template hash of every sandbox. A new
+  release name, namespace, port or upstream list changes every template.
+
+Values for a private upstream registry that the cache reaches on plain HTTP:
+
+```yaml chart-values
+execution:
+  substrate:
+    allowUnhardened: true
+    imageCache:
+      upstreams:
+        - {host: registry.example.internal:5000, url: "http://10.20.0.15:5000", allowHTTP: true}
+        - {host: ghcr.io, url: "https://ghcr.io"}
+        - {host: docker.io, url: "https://registry-1.docker.io"}
+        - {host: quay.io, url: "https://quay.io"}
+      egress:
+        extra:
+          - {cidr: 10.20.0.15/32, port: 5000}
 ```
 
-Create `regcred` in OpenShell's namespace (`kubectl -n openshell create secret docker-registry …`).
-Use a read-only token that can pull only the repositories sandboxes need. The kubelet reads the copy
-to pull. The sandbox itself never sees it: sandbox pods mount no ServiceAccount token and have no
-route to the API server.
+**No registry credentials for sandbox images.** At v0.1.0-rc.39 the image cache holds no credential, and
+the chart has no pull Secret for sandbox images. So a sandbox image must be pullable without credentials
+from its upstream, or come from your own mirror (below). A credential path is tracked in
+[koinon#1665](https://github.com/stateracloud/koinon/issues/1665).
 
-The preflight checks this. When `global.imagePullSecrets`, `global.imageRegistry` or
-`global.registryMirrors` is set, it reads OpenShell's gateway ConfigMap (`openshell-config` in the
-`openshell` namespace; change it with `preflight.openshell.namespace` and `.configMap`) and warns if
-the gateway has no `image_pull_secrets`. It only warns: the nodes may hold the credentials, or the
-mirror may be anonymous.
+### Your own mirror (air gap)
+
+To use your own registry or mirror instead of the cache:
+
+1. Set `execution.substrate.imageCache.enabled: false`.
+2. Name the mirror for the sandbox images in `execution.substrate.imageMirrors` (a map from registry host to
+   mirror prefix) or `execution.substrate.imageRegistry`. The rules are those of `global.registryMirrors`
+   and `global.imageRegistry` above.
+3. Allow atelet to reach it: `execution.substrate.workerNetworkPolicy.imageSource.cidrs` and `.port`.
+
+The chart refuses the cache and your own source together. atelet pulls from the mirror without
+credentials, so the mirror must serve the images without them. The mirror must also be at a private
+RFC 1918 address or serve TLS: a plain-HTTP registry at another address fails in atelet with "server gave
+HTTP response to HTTPS client".
 
 ## When the pull fails
 
-A harness image that a node cannot pull leaves the sandbox waiting. After the org's wait cap the run fails with
-the cause **the image could not be pulled** and the registry's error as its detail (for example a failed name
-lookup, `pull access denied` or `manifest unknown`), and the agent is marked unhealthy. Koinon learns this by
-reading the sandbox's pod ([How Koinon finds the cause](/docs/operate/agent-health/#how-koinon-finds-the-cause)); with
-`sandboxObserver.enabled: false` the cause shows as unknown.
-
-## The supervisor image
-
-OpenShell starts a supervisor pod for every sandbox, and Koinon's admission policy admits exactly one
-supervisor image (`sandboxPolicy.supervisorImages`). With the list empty, which is the default, the
-policy admits OpenShell 0.1.7's own image, `ghcr.io/nvidia/openshell/supervisor:0.1.7`, rewritten by the
-same rule as every other image. So when you point OpenShell at the same mirror, the two agree. To pin
-something else, list it: an explicit list is used exactly as written. The preflight compares the list with
-the `supervisor_image` in OpenShell's gateway ConfigMap and warns when they differ, because every
-sandbox would then be denied.
-
-The ConfigMap read itself is a failure, not a warning: when a supervisor image is configured (the chart always passes one) and the preflight cannot read the ConfigMap, or it has no `gateway.toml`, the release fails, because Koinon could not tell whether sandboxes would be admitted.
+A sandbox image that atelet cannot pull leaves the sandbox waiting. After the org's wait cap the run fails
+with the class `sandbox_unavailable`. Koinon names the cause from what it can read: the image-pull cause
+(**the image could not be pulled**) needs a reason or a message from Substrate that names the pull. When it
+has none, the cause is **the cause is unknown**. Check the atelet logs in `ate-system` and the Zot logs of
+the cache for the registry's own error. The reconciler reads the worker namespace for causes
+([How Koinon finds the cause](/docs/operate/agent-health/#how-koinon-finds-the-cause)).
 
 ## Components the chart does not install
 
@@ -131,13 +158,12 @@ Koinon's chart cannot change another release's values. Point these at the mirror
 
 | Component | Setting |
 | --- | --- |
-| OpenShell gateway, sandbox-runtime and supervisor images | `global.image.registry` on the OpenShell chart. Its default is `ghcr.io/nvidia`, and the repository paths (`openshell/gateway`, `openshell/sandbox`, `openshell/supervisor`) are added to it, so the mirror value is `art.example.com/ghcr-remote/nvidia`. |
-| OpenShell's pods | `imagePullSecrets` (gateway and helper pods) and `server.sandboxImagePullSecrets` (sandboxes) |
+| Agent Substrate control plane (`ate-system`) | `ghcr.io/agent-substrate/substrate/<component>:v1.0.1`, pinned by tag. `koinon-api substrate install` deploys them; give a mirror with its `--image-repo` option. If you do, set `execution.substrate.workerPool.workerImage` or `global.registryMirrors` too, or the worker pool pulls from `ghcr.io`. On kind the installer pulls the images into the nodes first. |
+| The gVisor tarball | The installer host fetches it from `storage.googleapis.com`; give a mirror with `--gvisor-mirror <base-url>`. The pinned checksum protects the file. |
 | CloudNativePG operator | its chart's `image.repository` and `imagePullSecrets` |
-| Agent Sandbox controller | the controller's image in its manifest, or a mirror on the nodes |
-| agentgateway controller (`gateway.mode: kubernetes`) | its chart's image and `imagePullSecrets` values. The proxy pods it creates take their image from its chart too. |
 
-The CNPG operator and Agent Sandbox are installed before Koinon, so their images are yours to place.
+Substrate and the CNPG operator are installed before Koinon, so their images are yours to place
+([Install Agent Substrate](/docs/start/substrate/)).
 
 ## Node-level mirrors and credentials
 
@@ -155,5 +181,6 @@ server = "https://ghcr.io"
 
 `hosts.toml` carries TLS settings, not credentials. The kubelet supplies those: pull Secrets, or a
 [kubelet credential provider](https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/).
-Image references stay unchanged, so digests and the supervisor pin keep working. The cost is node access,
+Image references stay unchanged, so digests keep working. This does not reach the sandbox images: atelet pulls them itself, from its
+one image source. The cost is node access,
 and every pod on the node can pull with the node's credentials.

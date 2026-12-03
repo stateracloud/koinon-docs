@@ -29,54 +29,27 @@ The reconciler runs as one leading replica; standby replicas report the Go and p
 | `koinon_reconciler_pass_duration_seconds` | histogram | none | Duration of one reconcile pass. |
 | `koinon_reconciler_passes_total` | counter | `result`: `ok`, `error` | Passes, by whether any error was reported. |
 | `koinon_reconciler_pass_errors_total` | counter | `kind` (below) | Errors in passes. One pass can add several. |
-| `koinon_reconciler_gateway_apply_duration_seconds` | histogram | none | Time to apply the gateway state, including the wait for the reload. |
-| `koinon_reconciler_gateway_config_rejected` | gauge | none | 1 while the last gateway apply was refused whole by agentgateway (standalone mode), which keeps serving its previous config; 0 otherwise. The reason is in the reconciler log. |
+| `koinon_reconciler_state_revisions_total` | counter | none | Revisions of the gateway State stored for the State stream (a revision is stored only when the state changed). |
 | `koinon_reconciler_sandboxes` | gauge | `state`: `pending`, `starting`, `ready`, `stopping`, `stopped`, `error`, `deleting`, `deleted`, `retained` | Agent sandboxes by recorded state, set at the end of each pass. |
-| `koinon_openshell_unmarked_objects_waiting_for_agent` | gauge | `kind`: `sandbox`, `provider`, `profile` | OpenShell objects without the `koinon.dev/install` mark that the reconciler cannot claim while their agent keeps its status (reason `waits-for-agent` in `koinon-reconciler unmarked list`). They do not count in `koinon_openshell_unmarked_objects`. See [Back up and restore](/docs/operate/backup-restore/#find-the-unmarked-objects). |
-| `koinon_openshell_unmarked_objects` | gauge | `kind`: `sandbox`, `provider`, `profile` | OpenShell objects without this install's mark that nothing of this install is about to claim (see [Find the unmarked objects](/docs/operate/backup-restore/#find-the-unmarked-objects)). Run a second install on the same gateway only when it is 0 for every kind. |
-| `koinon_openshell_unmarked_objects_stale` | gauge | none | 1 when the last count of the gateway failed, or none has run yet, so the gauges above may be old. |
 | `koinon_reconciler_sandbox_creations_held_total` | counter | none | Passes that deferred a sandbox creation or start because the org was at its sandbox creations per minute (counted per pass, not per sandbox). |
-| `koinon_reconciler_sandbox_network_policy_errors_total` | counter | `reason`: `forbidden`, `not_found`, `other` | Failed applies of the sandbox default-deny NetworkPolicy. |
-| `koinon_reconciler_sandbox_limit_range_errors_total` | counter | `reason`: `forbidden`, `not_found`, `other` | Failed applies of the sandbox LimitRange. |
+| `koinon_reconciler_sandbox_worker_room_held_total` | counter | none | Passes that could not start a sandbox because no Substrate worker had room (counted per pass, not per sandbox). See [Worker capacity](/docs/operate/sandbox-resources/#worker-capacity). |
 | `koinon_reconciler_agents_waiting_for_gateway_key` | gauge | none | Agents whose sandbox work the last pass held back because the gateway did not serve their new key yet. |
 | `koinon_reconciler_sandbox_repairs_total` | counter | none | Stuck, failed or completed sandboxes deleted to be recreated ([stuck sandboxes](/docs/operate/agent-health/)). |
+| `koinon_reconciler_sandbox_repoints_total` | counter | `result`: `repointed`, `refused`, `resume_failed` | Sandboxes given a changed spec in place, with the home kept. A refused repoint goes on with a delete and a restore. |
 | `koinon_reconciler_agents_marked_unhealthy_total` | counter | none | Agents marked unhealthy because their sandbox kept failing. |
-| `koinon_reconciler_sandbox_observer_errors_total` | counter | `reason`: `forbidden`, `not_found`, `other` | Failed reads of sandbox pods or failed RoleBindings of the [sandbox observer](/docs/operate/agent-health/#how-koinon-finds-the-cause). `forbidden` means the cluster refused (the RoleBinding is gone, or `openshell.gatewayId` is wrong). The observer never fails a pass. |
+| `koinon_reconciler_mcp_probes_skipped_total` | counter | none | MCP probes held back because a live koinon-gateway copy did not acknowledge the State revision they need in time, or no stored revision holds their key yet. A count that keeps growing means that a copy cannot apply the revision, or that the State store fails. |
+| `koinon_reconciler_front_breaker_open` | gauge | none | 1 while the guest fronts of the sandboxes are silent on more than one worker, or on a large share of the fleet, so the reconciler reverts no sandbox for a silent front (a router or network failure is the likely cause), else 0. The chart alert `KoinonSandboxFrontsSilentAcrossFleet` reads it ([Agent health](/docs/operate/agent-health/#a-sandbox-that-stopped-or-failed)). |
+| `koinon_reconciler_front_breaker_trips_total` | counter | none | Times the fleet breaker of the front check opened. |
+| `koinon_reconciler_atespaces_recreated_total` | counter | none | Times an org's Substrate atespace was found with a new UID under its recorded name (it was deleted and made again, and its sandboxes are made again). The reconciler log names the org. |
+| `koinon_reconciler_legacy_atespaces_total` | counter | `result`: `deleted`, `retained`, `foreign`, `unproven`, `error` | What the clean-up of the old Substrate atespaces (`kw-<16 hex>`) found. `foreign` and `unproven` are left alone, because the access policy does not prove that this install owns them; `error` is retried. |
 
-`gateway_rejected` and `gateway_apply` count once per pass, not once per object. Any counted error also makes
-the pass `result="error"`, so `result="ok"` means no error kind increased.
+Any counted error also makes the pass `result="error"`, so `result="ok"` means no error kind increased.
 
 Error `kind` values: `database` (listing orgs, agents or providers failed), `agent_prepare` (an
 agent's key or desired state), `provider` (a model provider could not be rendered), `mcp` (an org MCP
-server), `spend_limit` (an agent's budget could not be computed), `provider_keys` (delivering or
-pruning key files), `gateway_apply` (the gateway was unreachable or the reload did not complete),
-`gateway_rejected` (the gateway rejected objects, or the standalone driver left out the keys of agents whose limit it cannot render),
-`gateway_config` (agentgateway refused the whole standalone config and kept the previous one), and `sandbox` (converging an agent's sandbox).
-
-### Alerting on a frozen gateway
-
-When agentgateway refuses a config it keeps serving the previous one, so no new key, revocation,
-model or limit reaches it until a file loads. Two signals say so; alert on either:
-
-```yaml
-- alert: KoinonGatewayConfigRejected
-  expr: koinon_reconciler_gateway_config_rejected == 1
-  for: 5m
-  annotations:
-    summary: agentgateway refused Koinon's config and serves the previous one
-    description: >-
-      Read the reason in the koinon-reconciler log ("agentgateway rejected the config", field
-      "reason"); waiting agents show it as their message.
-- alert: AgentgatewayConfigNotSynchronized
-  expr: agentgateway_config_synchronized == 0
-  for: 5m
-```
-
-`agentgateway_config_synchronized` is agentgateway's own gauge on its stats port (15020, see
-`networkPolicy.metricsFrom`). It also reads 0 for the minute a ConfigMap takes to reach the pod after a
-rejected file, so use `for: 5m` or longer. The reconciler needs read access to the gateway pods'
-logs to name the reason (the chart grants it in standalone mode); without it the alert still fires,
-and the log line says the reason could not be read.
+server could not be rendered or applied), `spend_limit` (an agent's budget could not be computed),
+`provider_keys` (delivering or pruning key files), `state_revision` (storing a revision of the gateway
+State failed), and `sandbox` (converging an agent's sandbox).
 
 ## koinon-agentd
 
@@ -190,15 +163,15 @@ scrape interval. If the renderer cannot see the CRD (`helm template` pipelines, 
 `helmCharts` without `apiVersions`, or an Argo CD first sync that installs the CRD in the same sync),
 set `metrics.serviceMonitor.skipCapabilityCheck: true` to render the ServiceMonitors without the check. Without prometheus-operator, point any scraper at the metrics Services.
 
-The same switch scrapes agentgateway's own stats port (15020): in `gateway.mode: standalone` the chart
-adds a `ServiceMonitor` on the gateway Service's `stats` port; in `kubernetes` mode the controller owns
-the proxy and its Service, so the chart adds a `PodMonitor` on the proxy pods instead (that needs the
-`PodMonitor` CRD as well). The same `labels` and `interval` apply.
+The same switch scrapes the `stats` ports of koinon-gateway: the chart adds one `ServiceMonitor` for the
+mcp-gateway Service and one for the model-gateway Service. The same `labels` and `interval` apply. The
+chart alert `KoinonModelKeyEcho` reads a counter of the model gateway, so a scraper of your own must
+include the model-gateway port too.
 
 A scraper that is not prometheus-operator, such as VictoriaMetrics' `VMServiceScrape`, needs none of
 this: leave `metrics.serviceMonitor.enabled` false, open the ports with `metrics.allowFrom` and
 `networkPolicy.metricsFrom`, and point the scraper at the metrics Services (port `metrics`) and at
-the gateway's `stats` port.
+the `stats` ports of the mcp-gateway and model-gateway Services.
 
 ### Letting Prometheus in
 
@@ -217,13 +190,13 @@ metrics:
 ```
 
 `metrics.allowFrom` covers koinon-api, koinon-reconciler and koinon-agentd. It is separate from
-`networkPolicy.metricsFrom`, which admits scrapes of agentgateway's own stats port (name the scraper in
-both). Neither depends on `metrics.serviceMonitor.enabled`. On a cluster
+`networkPolicy.metricsFrom`, which admits scrapes of the `stats` ports of the two gateways (name the
+scraper in both). Neither depends on `metrics.serviceMonitor.enabled`. On a cluster
 whose CNI does not enforce NetworkPolicy the port is open to every pod either way.
 
 ## Not built yet
 
 Run traces (ADR 0023 sends them only to an OTLP endpoint an org or platform admin supplies; ADR 0074
 routes them through a Koinon trace router to each org's backend, after v0.1.0) and
-further metrics: queue depth, per-provider model latency, agentgateway's own metrics in a Koinon
+further metrics: queue depth, per-provider model latency, the gateways' own metrics in a Koinon
 dashboard, and alerting rules.
