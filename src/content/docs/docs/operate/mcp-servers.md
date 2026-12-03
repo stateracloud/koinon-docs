@@ -11,8 +11,9 @@ An MCP server gives agents tools: search a wiki, read a tracker, file an issue. 
 for you yet, and a server that wants each user to sign in with OAuth is not supported yet
 ([What is not in v0.1](#what-is-not-in-v01)).
 
-Agents never see a server's credential. They talk to agentgateway; agentgateway adds the credential
-to the request it sends to the server. Each org has its own servers, and an agent only ever sees the
+Agents never see a server's credential. They talk to koinon-gateway
+([Gateway](/docs/operate/gateway/)), and koinon-gateway adds the credential to the request it sends to
+the server. Each org has its own servers, and an agent only ever sees the
 tools of servers of its own org that it was allowed.
 
 ## Web access goes through MCP servers
@@ -175,4 +176,4 @@ connection's page; `AddConnectionMCPHost` in the API). The rules are strict:
   resource metadata URL) and refuses it with a message. v0.2.
 
 See [ADR 0057](https://github.com/stateracloud/koinon/blob/main/docs/adr/0057-mcp-servers.md) for the
-decisions and what agentgateway v1.7.0 does.
+decisions.
