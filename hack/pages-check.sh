@@ -10,9 +10,9 @@
 #      servers page) parses with the Go code of the release (internal/declarative, the tests
 #      TestDocumentedSecretsParse and TestDocumentedMCPServerSecretsParse).
 #   3. Every bold label in the quickstart's browser steps (sections 3 to 8) is a whole quoted string or
-#      a regexp in the release's Playwright spec, web/e2e-real/*.spec.ts.
+#      a regexp in the release's Playwright specs and their helpers, web/e2e-real/*.ts.
 #   4. The versions on the prerequisites page equal the pins of the release
-#      (test/e2e/kind/up.sh, Chart.yaml, values.yaml, hack/versions.env).
+#      (test/e2e/kind/up.sh, Chart.yaml, values.yaml, hack/versions.env, internal/preflight/substratepin.go).
 #   5. Every link to github.com/stateracloud/koinon/(blob|tree)/<rev>/<path> in the pages exists:
 #      <rev> is the tag of koinon.ref (checked in that release) or main (checked in main). Any other
 #      <rev> is a failure. The site build checks internal links only.
@@ -140,12 +140,13 @@ fi
 
 # 3. UI labels.
 before=$failures
-spec=$(cat "$src"/web/e2e-real/*.spec.ts)
+# The specs and the helpers they import (session.ts holds the sign-in steps).
+spec=$(cat "$src"/web/e2e-real/*.ts)
 awk '/^## 3\./ {on=1} /^## Changing in v0.1/ {on=0} on' "$quickstart" | { grep -oE '\*\*[^*]+\*\*' || true; } | sort -u | sed -e 's/^\*\*//' -e 's/\*\*$//' >"$tmp/labels"
 [[ -s $tmp/labels ]] || fail "no bold UI labels found in the quickstart's browser steps"
 while IFS= read -r label; do
   # The label must be a whole quoted string ('Label') or a regexp ( /Label/ ) in the spec.
-  grep -qF -e "'$label'" -e "/$label/" <<<"$spec" || fail "the quickstart names '$label', which web/e2e-real/*.spec.ts at $ref does not contain"
+  grep -qF -e "'$label'" -e "/$label/" <<<"$spec" || fail "the quickstart names '$label', which web/e2e-real/*.ts at $ref does not contain"
 done <"$tmp/labels"
 [[ $failures -eq $before ]] && ok "$(wc -l <"$tmp/labels" | tr -d ' ') UI labels are in the Playwright spec at $ref"
 
@@ -169,6 +170,12 @@ need "$prereq" "kubeVersion floor in Chart.yaml" "$(sed -n 's/^kubeVersion: *">=
 need "$prereq" "Postgres image tag in values.yaml" "$(sed -n 's#.*postgresql:\([0-9][0-9.]*\)-.*#\1#p' "$src/charts/koinon/values.yaml" | head -1)"
 need "$prereq" "kind version in hack/versions.env" "$(pin "$src/hack/versions.env" KIND_VERSION)"
 need "$prereq" "Helm version in hack/versions.env" "$(pin "$src/hack/versions.env" HELM_VERSION | sed 's/^v//')"
+gopin() { # gopin <file> <constant>: the string value of a Go constant
+  sed -n "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*\"\(.*\)\"\$/\\1/p" "$1" | head -1
+}
+substratepin=$src/internal/preflight/substratepin.go
+need "$prereq" "SubstratePinnedVersion from internal/preflight/substratepin.go" "$(gopin "$substratepin" SubstratePinnedVersion)"
+need "$prereq" "SubstratePinnedCommit from internal/preflight/substratepin.go" "$(gopin "$substratepin" SubstratePinnedCommit)"
 [[ $failures -eq $before ]] && ok "prerequisite versions match the release at $ref"
 
 # 5. Links into the Koinon repository.

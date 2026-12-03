@@ -58,8 +58,9 @@ page together. Run the check with bash 5 (`brew install bash` on macOS). For an 
 - each `yaml chart-values` block passes `helm lint --strict` and `helm template` with the chart of the release;
 - each `yaml model-provider` block and each `yaml mcp-server` block parses with the Go code of the
   release;
-- each bold label in the quickstart's browser steps is in the release's Playwright spec;
-- the versions on the prerequisites page equal the pins of the release;
+- each bold label in the quickstart's browser steps is in the release's Playwright spec or its helpers
+  (`web/e2e-real/*.ts`);
+- the versions on the prerequisites page equal the pins of the release, the Agent Substrate pin included;
 - each link to `github.com/stateracloud/koinon/blob/<rev>/<path>` or `tree/<rev>/<path>` (and
   `raw.githubusercontent.com/stateracloud/koinon/<rev>/<path>`) points to a path that exists. `blob`
   must be a file and `tree` a directory. A full stop at the end of a link is ignored. `<rev>` must be `main` (checked in a fresh fetch of main) or the tag in

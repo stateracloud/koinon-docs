@@ -47,7 +47,7 @@ export default defineConfig({
         }),
       ],
       sidebar: [
-        { label: 'Start here', items: [{ label: 'What is Koinon', slug: 'docs' }, 'docs/start/prerequisites', 'docs/start/quickstart'] },
+        { label: 'Start here', items: [{ label: 'What is Koinon', slug: 'docs' }, 'docs/start/prerequisites', 'docs/start/substrate', 'docs/start/quickstart'] },
         {
           label: 'Install and operate',
           items: [
