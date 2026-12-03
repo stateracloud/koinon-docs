@@ -22,7 +22,7 @@ not built yet, the page says so and links the decision.
 - [Models](/docs/operate/models/). Providers and models per org: Secrets, the admin API, OpenRouter with the routing guard, Ollama.
 - [GitHub App](/docs/operate/github-app/). Create the App and connect it.
 - [OIDC login](/docs/operate/oidc/). Sign in with your identity provider.
-- [Gateway modes](/docs/operate/gateway-modes/). Standalone, Kubernetes and shared agentgateway.
+- [Gateway](/docs/operate/gateway/). How koinon-gateway serves the model path and the MCP path.
 
 ## Keeping these pages true
 

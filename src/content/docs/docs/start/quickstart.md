@@ -239,7 +239,7 @@ spend of the run.
 
 Providers, models, prices and budgets per org have UI pages, Secrets and an admin API under
 `/admin/v1` (plan items PV1, PV2, BG1 and W4). Both gateway modes are built
-([Gateway modes](/docs/operate/gateway-modes/)).
+([Gateway](/docs/operate/gateway/)).
 
 [ADR 0056](https://github.com/stateracloud/koinon/blob/main/docs/adr/0056-model-providers-pricing-and-budgets-per-org.md)
 and [ADR 0058](https://github.com/stateracloud/koinon/blob/main/docs/adr/0058-gateway-modes.md) have
