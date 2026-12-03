@@ -101,7 +101,8 @@ and no test runs them:
    [Install Agent Substrate](/docs/start/substrate/), [Quickstart](/docs/start/quickstart/)).
 
 An install that already runs on Substrate (`execution.driver: substrate`, v0.1.0-rc.28 or later) upgrades
-with the steps on this page and the upgrade notes of the release.
+with the steps on this page and the upgrade notes of the release. This route follows the release notes,
+and no test runs it.
 
 What was removed in v0.1.0-rc.36, and what replaces it:
 
@@ -240,12 +241,14 @@ So stop first.
 
    ```sh
    helm upgrade <release> oci://ghcr.io/stateracloud/koinon/charts/koinon --version <version> \
-     --namespace koinon -f values.yaml -f stop.yaml --wait --timeout 15m
+     --namespace koinon -f values.yaml -f stop.yaml --timeout 15m
    ```
 
    Helm runs the preflight, then the migration Job `<name>-migrate` (which runs `koinon-api migrate`),
-   then applies the new chart with no pods. The Job is deleted when it succeeds, so a successful
-   `helm upgrade` is your proof. If the upgrade fails, the Job is kept:
+   then applies the new chart with no pods. Without `--wait`, Helm still waits for the migration Job within `--timeout`. With the API and the reconciler
+   at zero, no gateway pod can become ready, so a `--wait` here would time out and mark the release failed.
+   The Job is deleted when it succeeds, so a successful `helm upgrade` shows the migration ran, and the
+   `--wait` of step 3 shows the install is up. If the upgrade fails, the Job is kept:
 
    ```sh
    kubectl -n koinon logs job/<name>-migrate

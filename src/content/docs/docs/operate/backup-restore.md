@@ -285,10 +285,11 @@ the block creates it with `kubectl apply`. The import needs a database to read t
 `--database-url` it refuses, unless you add `--no-database`, which skips the retire check with a warning.
 
 **With Helm or GitOps, hold the install before you run this block.** After step 2, and before step 3, run
-`helm upgrade <release> <chart> --version <installed-version> -n <namespace> --reuse-values --set restoreHold=true --wait`
+`helm upgrade <release> <chart> --version <installed-version> -n <namespace> --reuse-values --set restoreHold=true`
+(without `--wait`: Helm brings `koinon-mcp-gateway` back, and a held gateway is not ready until the gateway key is restored, so `--wait` would time out)
 (or set `restoreHold: true` in the values your GitOps controller applies, and sync). **If the key Secret is gone,
 first run `kubectl -n <namespace> apply -f koinon-kek-backup.yaml`** (no pod is needed), then the upgrade: `koinon-api` refuses to
-start without the Secret, so `--wait` would fail. If the Secret exists, upgrade first, then run the block. The block below starts one `koinon-api` pod when the key Secret exists.
+start without the Secret. If the Secret exists, upgrade first, then run the block. The block below starts one `koinon-api` pod when the key Secret exists.
 That pod must start held. With the `kubectl set env` way of step 1, the variable is already on the Deployment.
 
 ```sh e1=restore-keys
