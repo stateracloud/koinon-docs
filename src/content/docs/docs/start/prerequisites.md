@@ -228,7 +228,7 @@ any of these:
 - OpenShell's gateway ConfigMap (`preflight.openshell.namespace` and `.configMap`, default `openshell/openshell-config`) cannot be read or has no `gateway.toml` while a supervisor image is configured, which the chart always does.
 - `openshell.gatewayId` differs from the gateway's `gateway_id` while `sandboxPolicy.enabled` and `sandboxPolicy.scopeToGateway` are true: the admission policies would apply to no sandbox.
 - The CloudNativePG operator is missing (when `postgres.mode` is `cnpg`).
-- The agentgateway `GatewayClass`, its `agentgateway.dev` CRDs or a v1.7.x controller are missing (when `gateway.mode` is `kubernetes`; see [Gateway modes](/docs/operate/gateway-modes/)).
+- The agentgateway `GatewayClass`, its `agentgateway.dev` CRDs or a v1.7.x controller are missing (when `gateway.mode` is `kubernetes`; see [Gateway](/docs/operate/gateway/)).
 
 It warns, and does not fail, when Kata guest seccomp is off (ADR 0048), when your cluster does
 not enforce NetworkPolicy, or when

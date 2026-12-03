@@ -52,7 +52,7 @@ ref=$(koinon_ref "$root")
 
 quickstart=$pages/start/quickstart.md
 prereq=$pages/start/prerequisites.md
-gateway=$pages/operate/gateway-modes.md
+gateway=$pages/operate/gateway.md
 models=$pages/operate/models.md
 mcp=$pages/operate/mcp-servers.md
 
