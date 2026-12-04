@@ -107,7 +107,7 @@ Install Agent Substrate first. This step is not on the clock. Set the variables,
 
 - `SUBSTRATE_SOURCE`: a clone of `github.com/agent-substrate/substrate` that holds the pinned commit;
 - `KUBECONFIG_FILE` and `CONTEXT`: the kubeconfig file and the context of the cluster;
-- `PROBE_IMAGE`: the `koinon-api` image, for example `ghcr.io/stateracloud/koinon/api:0.1.0-rc.40`;
+- `PROBE_IMAGE`: the `koinon-api` image, for example `ghcr.io/stateracloud/koinon/api:0.1.0-rc.41`;
 - `BUCKET`: the bucket for the Substrate snapshots (`ate-snapshots` on kind);
 - `PLATFORM`: `kind` for a kind cluster, or `generic`.
 
@@ -154,7 +154,7 @@ kubectl -n koinon port-forward svc/koinon-api 8080:8080
 ```
 
 The browser steps below are run by the Playwright spec
-[`web/e2e-real/task-stream.spec.ts`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/web/e2e-real/task-stream.spec.ts)
+[`web/e2e-real/task-stream.spec.ts`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/web/e2e-real/task-stream.spec.ts)
 against a real install, and the sign-in by its helper `session.ts`. The label names in bold are the spec's
 own. A check in CI fails when a bold label here is not in the spec.
 
@@ -286,7 +286,7 @@ Providers, models, prices and budgets per org have UI pages, Secrets and an admi
 the MCP path ([Gateway](/docs/operate/gateway/)).
 
 [ADR 0056](https://github.com/stateracloud/koinon/blob/main/docs/adr/0056-model-providers-pricing-and-budgets-per-org.md)
-and [ADR 0097](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0097-koinon-owned-gateway.md) have
+and [ADR 0097](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/adr/0097-koinon-owned-gateway.md) have
 the decisions.
 
 ## Back up the encryption keys
@@ -340,7 +340,7 @@ koinon-db-agentd koinon-bootstrap-admin helm.sh/resource-policy=keep`.
 
 ### From a release
 
-A release tag (for example `v0.1.0-rc.40`) publishes `api`, `reconciler`, `agentd`, `gateway`, `sandbox` (the
+A release tag (for example `v0.1.0-rc.41`) publishes `api`, `reconciler`, `agentd`, `gateway`, `sandbox` (the
 OpenCode harness image) and `sandbox-substrate` (its Substrate overlay, which sandboxes run) to
 `ghcr.io/stateracloud/koinon`, and the chart to
 `oci://ghcr.io/stateracloud/koinon/charts/koinon`, all at the version of the tag without the `v`. The
@@ -348,7 +348,7 @@ packages are public and the releases are signed, so you can pull them without cr
 signature (cosign v3, tags without the `v`):
 
 ```sh
-cosign verify ghcr.io/stateracloud/koinon/api:0.1.0-rc.40 \
+cosign verify ghcr.io/stateracloud/koinon/api:0.1.0-rc.41 \
   --certificate-identity-regexp '^https://github.com/stateracloud/koinon/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -365,7 +365,7 @@ kubectl -n koinon create secret docker-registry ghcr-pull --docker-server=ghcr.i
 
 Add `global: {imagePullSecrets: [{name: ghcr-pull}]}` to `values.yaml`. It covers every pod the Koinon
 chart renders, the database included. It does not cover the sandbox images: Substrate's node agent pulls
-them through the chart's image cache, and at v0.1.0-rc.40 the cache holds no registry credential
+them through the chart's image cache, and at v0.1.0-rc.41 the cache holds no registry credential
 ([koinon#1665](https://github.com/stateracloud/koinon/issues/1665)). So the sandbox images must be
 pullable without credentials, or come from your own mirror. To pull through Artifactory, Nexus or Harbor
 instead, see [Private registries and mirrors](/docs/operate/private-registries/). Leave out the `image` block (the
@@ -373,7 +373,7 @@ registry defaults to `ghcr.io/stateracloud/koinon` and the tag to the chart's ve
 chart in step 2 from the registry instead of the clone:
 
 ```sh
-helm install koinon oci://ghcr.io/stateracloud/koinon/charts/koinon --version 0.1.0-rc.40 \
+helm install koinon oci://ghcr.io/stateracloud/koinon/charts/koinon --version 0.1.0-rc.41 \
   --namespace koinon -f values.yaml --wait --timeout 10m
 ```
 

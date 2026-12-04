@@ -580,7 +580,7 @@ changed in `before` and `after`. The first start writes every setting; a restart
 writes nothing; two replicas starting together write one event. Like the other start-up writes it is
 retried in the background every 30 seconds while the database refuses the install audit writer role.
 
-The list is fixed in the binary ([`settings.go`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/internal/cmd/koinonapi/settings.go) at the v0.1.0-rc.40 tag): the auth and
+The list is fixed in the binary ([`settings.go`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/internal/cmd/koinonapi/settings.go) at the v0.1.0-rc.41 tag): the auth and
 session flags, the network, agent environment and gateway flags, the key and wrapping flags (`kek-*`,
 `openbao-*`, `awskms-*`, their `read-only-*` copies, the saved-work and audit-signing flags),
 `otlp-addr`, `otlp-traces-token-dir`, `gateway-token-audience`, `gateway-service-accounts`, `durable`, `run-cap-sweep-interval`,
@@ -638,7 +638,7 @@ A platform admin allows internal upstreams in the chart value `egress.allowedInt
 (optionally with a port), IPs or CIDRs, for example `["ollama.example.com:11434", "10.0.0.0/24"]`. An
 entry exempts a host from every address rule above, except that an IPv6 address with a zone is always
 refused. The rule is in
-[ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0136-url-policy-refuses-non-global-addresses.md).
+[ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/adr/0136-url-policy-refuses-non-global-addresses.md).
 
 **Gateway egress policy.** With `networkPolicy.enabled` the chart restricts the egress of koinon-gateway with a
 standard `networking.k8s.io/v1` NetworkPolicy (no CNI-specific resources): DNS, `koinon-api`'s OTLP and

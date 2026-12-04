@@ -127,7 +127,8 @@ For tools that reach outside the platform, Koinon also compares the text of a ca
 data the agent has read, and asks for approval on a match. This is a second alarm, not the main
 control: the byte cap and the rule that a call after untrusted input needs approval do the real work.
 It catches copies and simple encodings (base64, base32, percent-encoding, escapes, hex), also when the text is split
-across several arguments of one call.
+across several arguments of one call. Text that was encoded in parts and then joined, also with no separator, is
+decoded too.
 
 Known limit: a secret split across two arguments and encoded as base64 with long runs of filler
 between the characters (each half longer than 1024 bytes) is not matched. The same holds when that
@@ -154,7 +155,7 @@ any other address that the IANA special-purpose registries mark as not globally 
 `240.0.0.0/4`, `198.18.0.0/15` and the documentation ranges), at an IPv6 address that carries an IPv4
 address (such as NAT64 or 6to4), at an IPv6 address with a zone (`fe80::1%eth0`), at a name
 without a dot, or at a Service in Koinon's own namespace. This is the policy for model providers too
-([ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0136-url-policy-refuses-non-global-addresses.md)).
+([ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/adr/0136-url-policy-refuses-non-global-addresses.md)).
 A platform admin allows an internal server in the chart value `egress.allowedInternalHosts` (the old name
 `providers.allowedInternalHosts` still works for one more release) and, with the chart's gateway egress
 policy on, in `networkPolicy.gatewayEgressTo`. An address in `egress.allowedInternalHosts` passes the URL

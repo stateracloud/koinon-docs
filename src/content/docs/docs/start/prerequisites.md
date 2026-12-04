@@ -10,7 +10,7 @@ Koinon installs with one Helm chart. The chart does not install its prerequisite
 checks for them first (the preflight, see below) and fails with a clear message when one is missing.
 
 The versions below are the ones the preflight (`internal/preflight`) and the end-to-end test use. The script
-[`test/e2e/kind/up.sh`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/test/e2e/kind/up.sh)
+[`test/e2e/kind/up.sh`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/test/e2e/kind/up.sh)
 installs the cluster parts on a kind cluster. The test then installs Agent Substrate with the
 installer step of [Install Agent Substrate](/docs/start/substrate/). A check in CI keeps this page and the
 release in step.
