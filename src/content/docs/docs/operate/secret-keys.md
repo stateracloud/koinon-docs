@@ -638,7 +638,7 @@ A platform admin allows internal upstreams in the chart value `egress.allowedInt
 (optionally with a port), IPs or CIDRs, for example `["ollama.example.com:11434", "10.0.0.0/24"]`. An
 entry exempts a host from every address rule above, except that an IPv6 address with a zone is always
 refused. The rule is in
-[ADR 0136](https://github.com/stateracloud/koinon/blob/main/docs/adr/0136-url-policy-refuses-non-global-addresses.md).
+[ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0136-url-policy-refuses-non-global-addresses.md).
 
 **Gateway egress policy.** With `networkPolicy.enabled` the chart restricts the egress of koinon-gateway with a
 standard `networking.k8s.io/v1` NetworkPolicy (no CNI-specific resources): DNS, `koinon-api`'s OTLP and
