@@ -127,8 +127,8 @@ For tools that reach outside the platform, Koinon also compares the text of a ca
 data the agent has read, and asks for approval on a match. This is a second alarm, not the main
 control: the byte cap and the rule that a call after untrusted input needs approval do the real work.
 It catches copies and simple encodings (base64, base32, percent-encoding, escapes, hex), also when the text is split
-across several arguments of one call. Text that was encoded in parts and then joined, also with no separator, is
-decoded too.
+across several arguments of one call. Base64 and base32 text that was encoded in parts and then joined, also with no
+separator, is decoded too.
 
 Known limit: a secret split across two arguments and encoded as base64 with long runs of filler
 between the characters (each half longer than 1024 bytes) is not matched. The same holds when that
