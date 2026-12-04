@@ -580,7 +580,7 @@ changed in `before` and `after`. The first start writes every setting; a restart
 writes nothing; two replicas starting together write one event. Like the other start-up writes it is
 retried in the background every 30 seconds while the database refuses the install audit writer role.
 
-The list is fixed in the binary ([`settings.go`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/internal/cmd/koinonapi/settings.go) at the v0.1.0-rc.39 tag): the auth and
+The list is fixed in the binary ([`settings.go`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/internal/cmd/koinonapi/settings.go) at the v0.1.0-rc.40 tag): the auth and
 session flags, the network, agent environment and gateway flags, the key and wrapping flags (`kek-*`,
 `openbao-*`, `awskms-*`, their `read-only-*` copies, the saved-work and audit-signing flags),
 `otlp-addr`, `otlp-traces-token-dir`, `gateway-token-audience`, `gateway-service-accounts`, `durable`, `run-cap-sweep-interval`,
@@ -619,8 +619,11 @@ IP is the connection's peer; behind an ingress that is the ingress.
 
 ## Provider URLs
 
-Providers may not name loopback, link-local, private (RFC 1918, fc00::/7) or shared (100.64/10)
-addresses, the cloud metadata addresses, names without a dot, or hosts in Koinon's own namespace,
+Providers may not name loopback, link-local, private (RFC 1918, fc00::/7), shared (100.64/10) or
+multicast addresses, the cloud metadata addresses, any other address that the IANA special-purpose
+registries mark as not globally reachable (for example 240.0.0.0/4, 198.18.0.0/15 and the documentation
+ranges), IPv6 forms that carry an IPv4 address (NAT64, 6to4), IPv6 addresses with a zone (`fe80::1%eth0`),
+names without a dot, or hosts in Koinon's own namespace,
 because the gateway would send requests there with the provider's key. Private addresses include the
 ClusterIPs of Services, so even `koinon-api` is out of reach.
 
@@ -632,7 +635,10 @@ address, is not served; the render check fails closed). DNS rebinding between th
 because the gateway resolves the name itself; the egress NetworkPolicy below is the hard limit.
 
 A platform admin allows internal upstreams in the chart value `egress.allowedInternalHosts` (the old name `providers.allowedInternalHosts` still works for one more release and is joined with it; the list covers model providers and remote MCP servers): names
-(optionally with a port), IPs or CIDRs, for example `["ollama.example.com:11434", "10.0.0.0/24"]`.
+(optionally with a port), IPs or CIDRs, for example `["ollama.example.com:11434", "10.0.0.0/24"]`. An
+entry exempts a host from every address rule above, except that an IPv6 address with a zone is always
+refused. The rule is in
+[ADR 0136](https://github.com/stateracloud/koinon/blob/main/docs/adr/0136-url-policy-refuses-non-global-addresses.md).
 
 **Gateway egress policy.** With `networkPolicy.enabled` the chart restricts the egress of koinon-gateway with a
 standard `networking.k8s.io/v1` NetworkPolicy (no CNI-specific resources): DNS, `koinon-api`'s OTLP and

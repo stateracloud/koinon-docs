@@ -11,8 +11,8 @@ credentials, and it forwards the model calls and the MCP calls of the agents. On
 meters each call, stops a key at its budget and charges after each call. The sandbox never holds a
 provider key or an MCP credential. There is one gateway and there are no modes: agentgateway, and
 with it `gateway.mode`, is removed
-([ADR 0097](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/adr/0097-koinon-owned-gateway.md),
-[release notes](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#agentgateway-is-removed-1334)).
+([ADR 0097](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0097-koinon-owned-gateway.md),
+[release notes](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/releases/v0.1.md#agentgateway-is-removed-1334)).
 
 ## What runs
 
@@ -99,7 +99,7 @@ Koinon does not configure a gateway of a different product. If your platform alr
 - as an MCP server URL, with its own credential ([MCP servers](/docs/operate/mcp-servers/)).
 
 koinon-gateway is always in front, because the budget stop and the leak guard must see every call
-([ADR 0097, decision 10](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/adr/0097-koinon-owned-gateway.md#10-gateways-a-platform-already-runs)).
+([ADR 0097, decision 10](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0097-koinon-owned-gateway.md#10-gateways-a-platform-already-runs)).
 
 ## The gateway key
 
@@ -118,16 +118,16 @@ the MCP gateway holds the private half. The key is on by default
   key lifecycle has two more logins (`gwkeyadmin`, `reseal`).
 
 The KMS policies, the rotation and the database logins are in
-[The gateway recipient key](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/dev/gateway-recipient-key.md).
+[The gateway recipient key](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/dev/gateway-recipient-key.md).
 The backup of the key is in [Backup and restore](/docs/operate/backup-restore/).
 
 ## Upgrade from agentgateway
 
 Before you upgrade an install that ran agentgateway, do these steps. They follow the release notes, and no
 test runs them. The source is the release notes
-([agentgateway is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#agentgateway-is-removed-1334),
-[the shared gateway token is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#the-shared-gateway-token-is-removed-1623),
-[Substrate needs koinon-gateway](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/releases/v0.1.md#substrate-needs-koinon-gateway-on-the-model-and-mcp-paths-1489)).
+([agentgateway is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/releases/v0.1.md#agentgateway-is-removed-1334),
+[the shared gateway token is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/releases/v0.1.md#the-shared-gateway-token-is-removed-1623),
+[Substrate needs koinon-gateway](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/releases/v0.1.md#substrate-needs-koinon-gateway-on-the-model-and-mcp-paths-1489)).
 
 1. Remove `gateway.mode`, `gateway.standalone.*`, `gateway.model.driver` and `gateway.mcp.driver` from
    your values. The values schema refuses them.
@@ -154,8 +154,8 @@ After the upgrade the chart no longer uses the Secret `koinon-otlp-token`. You c
 
 ## Decisions
 
-- [ADR 0097](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/adr/0097-koinon-owned-gateway.md):
+- [ADR 0097](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0097-koinon-owned-gateway.md):
   a Koinon-owned gateway (accepted).
-- [ADR 0132](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/adr/0132-remove-agentgateway.md):
+- [ADR 0132](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0132-remove-agentgateway.md):
   the removal of agentgateway in v0.1, the configuration from koinon-api and the readiness of a copy.
   It is proposed at this release and holds the detail.
