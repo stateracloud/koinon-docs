@@ -655,7 +655,8 @@ networkPolicy:
 An MCP target other than `koinon-api`'s tools listener (a remote MCP server, or any other
 upstream the gateway is configured with) is blocked the same way when it is on a private address: add
 it to `networkPolicy.gatewayEgressTo` too. The IPv6 carve-outs include NAT64 (`64:ff9b::/96`) and 6to4
-(`2002::/16`), so an IPv6-only cluster that reaches the internet through NAT64 must add its own rule.
+(`2002::/16`), so an IPv6-only cluster that reaches the internet through NAT64 must add its own rule, and also
+list the NAT64 prefix in `egress.allowedInternalHosts`: the URL check refuses these forms too.
 
 Limits: the carve-outs are the standard private ranges, so a cluster that numbers pods or Services from
 public addresses needs its own rules; the policy matches addresses, not names, so keep it and

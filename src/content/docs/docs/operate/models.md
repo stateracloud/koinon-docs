@@ -116,7 +116,7 @@ IPv6 address with a zone (`fe80::1%eth0`), at a name without a dot, or at a Serv
 Koinon's own namespace; odd spellings such as `127.1` or `0x7f.0.0.1` are read as the addresses they are.
 A platform admin allows an internal upstream in the chart value `egress.allowedInternalHosts` (`providers.allowedInternalHosts` is its deprecated old name; both are read for one more release; names,
 IPs or CIDRs, for example `ollama.example.com:11434`) and, when the chart's gateway egress policy is
-on, in `networkPolicy.gatewayEgressTo`. An address in that list is allowed, except an IPv6 address with a zone, which is always refused. The runbook has the details and limits. The same list and the same egress policy cover the
+on, in `networkPolicy.gatewayEgressTo`. An address in `egress.allowedInternalHosts` passes the URL check, except an IPv6 address with a zone, which is always refused. The runbook has the details and limits. The same list and the same egress policy cover the
 [remote MCP servers](/docs/operate/mcp-servers/) an org adds.
 
 **Trust boundary.** Write access to Koinon's namespace is platform-admin level. Anyone who can create

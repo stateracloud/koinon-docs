@@ -157,8 +157,8 @@ without a dot, or at a Service in Koinon's own namespace. This is the policy for
 ([ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0136-url-policy-refuses-non-global-addresses.md)).
 A platform admin allows an internal server in the chart value `egress.allowedInternalHosts` (the old name
 `providers.allowedInternalHosts` still works for one more release) and, with the chart's gateway egress
-policy on, in `networkPolicy.gatewayEgressTo`. An address in that list is allowed, except an IPv6
-address with a zone, which is always refused. Public servers need neither.
+policy on, in `networkPolicy.gatewayEgressTo`. An address in `egress.allowedInternalHosts` passes the URL
+check, except an IPv6 address with a zone, which is always refused. Public servers need neither.
 
 ## A companion server of a code-host connection
 
