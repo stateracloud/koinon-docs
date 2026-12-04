@@ -12,12 +12,12 @@ Then install the chart ([Quickstart](/docs/start/quickstart/)).
 
 This page has the operator part of the step. The full reference, with every option, every check and the
 reasons, is
-[`docs/dev/substrate-install.md`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/dev/substrate-install.md)
+[`docs/dev/substrate-install.md`](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/dev/substrate-install.md)
 in the Koinon repository at the release tag.
 
 ## The pin
 
-Koinon v0.1.0-rc.39 installs and checks Agent Substrate v1.0.1, commit
+Koinon v0.1.0-rc.40 installs and checks Agent Substrate v1.0.1, commit
 `20778a6dbb01f13024642851bb592bf67c9fec05`. The preflight accepts only this version. The Substrate images
 are `ghcr.io/agent-substrate/substrate/<component>:v1.0.1`. They are pinned by tag, not by digest, because
 Substrate publishes no digests with the release.
@@ -35,13 +35,13 @@ that does not report exactly the pinned version and commit. It uses nothing else
   `execution.substrate.workerPolicy.installerIdentities` or `installerGroups` (default groups
   `system:masters` and `kubeadm:cluster-admins`). The installer writes Substrate objects that the chart's
   admission policies let only these identities write.
-- On the installer host: git, Go (the version in `go.mod` of the release, Go 1.27.4 at v0.1.0-rc.39), and
+- On the installer host: git, Go (the version in `go.mod` of the release, Go 1.27.4 at v0.1.0-rc.40), and
   Docker for the `kind` platform only.
 - A `koinon-api` binary for the host. Releases do not have one yet
   ([koinon#1663](https://github.com/stateracloud/koinon/issues/1663)). Build it from a clone at the tag
   (below).
 - The `koinon-api` image of the release as the probe image, for example
-  `ghcr.io/stateracloud/koinon/api:0.1.0-rc.39`. The probe pods run it.
+  `ghcr.io/stateracloud/koinon/api:0.1.0-rc.40`. The probe pods run it.
 - Storage. On `generic`, the bundled object store gets a 10Gi volume and the bundled PostgreSQL a 20Gi
   volume. They use the default StorageClass, or the classes you name. Without a default class, name a class.
 - On each node that runs gVisor sandboxes: `user.max_user_namespaces` above 0. Talos sets 0 by default.
@@ -72,7 +72,7 @@ cluster yet. Sandboxes run on gVisor (the `hardened` tier by default).
 Build `koinon-api` from a clone at the release tag, and clone Substrate:
 
 ```sh
-git clone --depth 1 --branch v0.1.0-rc.39 https://github.com/stateracloud/koinon koinon
+git clone --depth 1 --branch v0.1.0-rc.40 https://github.com/stateracloud/koinon koinon
 (cd koinon && go build -o ../koinon-api ./cmd/koinon-api)
 git clone https://github.com/agent-substrate/substrate substrate
 ```
@@ -82,7 +82,7 @@ Then run the installer. Give the bucket for the Substrate snapshots and your pla
 ```sh
 ./koinon-api substrate install --substrate-source substrate \
   --kubeconfig ~/.kube/config --context <context> \
-  --probe-image ghcr.io/stateracloud/koinon/api:0.1.0-rc.39 \
+  --probe-image ghcr.io/stateracloud/koinon/api:0.1.0-rc.40 \
   --storage-bucket <bucket> --platform generic
 ```
 

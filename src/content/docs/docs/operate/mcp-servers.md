@@ -126,8 +126,8 @@ here, and replies with a three-part report. Allow those servers on the agent's p
 For tools that reach outside the platform, Koinon also compares the text of a call with the private
 data the agent has read, and asks for approval on a match. This is a second alarm, not the main
 control: the byte cap and the rule that a call after untrusted input needs approval do the real work.
-It catches copies and simple encodings (base64, percent-encoding, escapes, hex), also when the text is
-split across several arguments of one call.
+It catches copies and simple encodings (base64, base32, percent-encoding, escapes, hex), also when the text is split
+across several arguments of one call.
 
 Known limit: a secret split across two arguments and encoded as base64 with long runs of filler
 between the characters (each half longer than 1024 bytes) is not matched. The same holds when that
@@ -149,11 +149,16 @@ soon as the gateway serves it. The result also keeps the tool list up to date.
 
 ## Upstream hosts
 
-A server URL may not point at loopback, link-local, private or cloud metadata addresses, at a name
-without a dot, or at a Service in Koinon's own namespace. This is the policy for model providers too. A
-platform admin allows an internal server in the chart value `egress.allowedInternalHosts` (the old name
+A server URL may not point at loopback, link-local, private, multicast or cloud metadata addresses, at
+any other address that the IANA special-purpose registries mark as not globally reachable (for example
+`240.0.0.0/4`, `198.18.0.0/15` and the documentation ranges), at an IPv6 address that carries an IPv4
+address (such as NAT64 or 6to4), at an IPv6 address with a zone (`fe80::1%eth0`), at a name
+without a dot, or at a Service in Koinon's own namespace. This is the policy for model providers too
+([ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/adr/0136-url-policy-refuses-non-global-addresses.md)).
+A platform admin allows an internal server in the chart value `egress.allowedInternalHosts` (the old name
 `providers.allowedInternalHosts` still works for one more release) and, with the chart's gateway egress
-policy on, in `networkPolicy.gatewayEgressTo`. Public servers need neither.
+policy on, in `networkPolicy.gatewayEgressTo`. An address in `egress.allowedInternalHosts` passes the URL
+check, except an IPv6 address with a zone, which is always refused. Public servers need neither.
 
 ## A companion server of a code-host connection
 

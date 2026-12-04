@@ -14,7 +14,7 @@ in [ADR 0056](https://github.com/stateracloud/koinon/blob/main/docs/adr/0056-mod
 
 The built-in price list ships inside the release, in the `koinon-api` binary. An operator cannot edit it.
 The steps that change it are in the Koinon repository
-([prices guide](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.39/docs/dev/prices.md)).
+([prices guide](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.40/docs/dev/prices.md)).
 Each ledger entry cites the price version it used (`default@<version>#<id>`).
 
 Some entries list hosts they do not apply to. The built-in `ollama-local` entry does not apply to `ollama.com`,
@@ -168,7 +168,7 @@ and the "source differs" mark), the in-app notice after an auto-apply, and the b
 
 ## Cost checks
 
-Koinon's cost counts for limits and reports. At v0.1.0-rc.39 koinon-gateway reports no cost of its own, so
+Koinon's cost counts for limits and reports. At v0.1.0-rc.40 koinon-gateway reports no cost of its own, so
 Koinon has nothing to compare its cost with, and no price entry is flagged for a difference from the gateway
 ([stateracloud/koinon#1668](https://github.com/stateracloud/koinon/issues/1668)). A price entry is flagged
 when usage was missing, when the estimated output was cut at the price's largest output, or when the stored

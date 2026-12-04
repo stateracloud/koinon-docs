@@ -109,11 +109,14 @@ at rest, and generate the Secret with External Secrets Operator or Sealed Secret
 in git in clear text.
 
 **Upstream hosts.** A provider URL may not point at loopback, link-local, private (including Kubernetes
-Services' ClusterIPs), shared or cloud metadata addresses, at a name without a dot, or at a Service in
+Services' ClusterIPs), shared, multicast or cloud metadata addresses, at any other address that the IANA
+special-purpose registries mark as not globally reachable (for example `240.0.0.0/4`, `198.18.0.0/15` and
+the documentation ranges), at an IPv6 address that carries an IPv4 address (such as NAT64 or 6to4), at an
+IPv6 address with a zone (`fe80::1%eth0`), at a name without a dot, or at a Service in
 Koinon's own namespace; odd spellings such as `127.1` or `0x7f.0.0.1` are read as the addresses they are.
 A platform admin allows an internal upstream in the chart value `egress.allowedInternalHosts` (`providers.allowedInternalHosts` is its deprecated old name; both are read for one more release; names,
 IPs or CIDRs, for example `ollama.example.com:11434`) and, when the chart's gateway egress policy is
-on, in `networkPolicy.gatewayEgressTo`. The runbook has the details and limits. The same list and the same egress policy cover the
+on, in `networkPolicy.gatewayEgressTo`. An address in `egress.allowedInternalHosts` passes the URL check, except an IPv6 address with a zone, which is always refused. The runbook has the details and limits. The same list and the same egress policy cover the
 [remote MCP servers](/docs/operate/mcp-servers/) an org adds.
 
 **Trust boundary.** Write access to Koinon's namespace is platform-admin level. Anyone who can create
