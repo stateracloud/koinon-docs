@@ -259,15 +259,54 @@ the MCP gateway holds the private half. The key is on by default
 
 The KMS policies, the rotation and the database logins are in
 [The gateway recipient key](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/dev/gateway-recipient-key.md).
-The backup of the key is in [Backup and restore](/docs/operate/backup-restore/).
+The backup of the key is in [Back up and restore](/docs/operate/backup-restore/).
 
 ## Upgrade from agentgateway
 
-Before you upgrade an install that ran agentgateway, do these steps. They follow the release notes, and no
-test runs them. The source is the release notes
-([the previous gateway driver is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/releases/v0.1.md#the-previous-gateway-driver-is-removed-1334),
+An upgrade to `v0.1.0-rc.42` has a required stop at `v0.1.0-rc.41`. It applies to every install, also an
+install that never ran agentgateway. Do these steps in this order.
+They follow the release notes. No test runs them, but the Koinon repository tests the `stop` and
+`start` blocks that they use. The source is the release notes
+([stop at v0.1.0-rc.41 and run keys seal-mcp](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/releases/v0.1.md#stop-at-v010-rc41-and-run-koinon-api-keys-seal-mcp-before-the-upgrade-1151),
+[the egress listener is on by default](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/releases/v0.1.md#the-egress-listener-of-the-gateway-is-on-by-default-1743),
+[the previous gateway driver is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/releases/v0.1.md#the-previous-gateway-driver-is-removed-1334),
 [the shared gateway token is removed](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/releases/v0.1.md#the-shared-gateway-token-is-removed-1623),
 [Substrate needs koinon-gateway](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/releases/v0.1.md#substrate-needs-koinon-gateway-on-the-model-and-mcp-paths-1489)).
+
+### The required stop: seal the MCP credentials
+
+No component of `v0.1.0-rc.42` serves an MCP credential in envelope v1, the format of an earlier
+release. Such a credential is not served until `koinon-api keys seal-mcp` seals it to the gateway
+recipient key. So seal the stored credentials with a release that still serves v1, before you upgrade:
+
+1. Upgrade to `v0.1.0-rc.41`. Any release from `v0.1.0-rc.30` to `v0.1.0-rc.41` also works. An install
+   on one of them can stay where it is.
+2. Keep `gateway.mcp.koinon.recipientKey.enabled=true` (the default). Wait until the gateway recipient
+   key Job has activated a key. With the switch off, no key is ever active and `keys seal-mcp` cannot
+   run. On `v0.1.0-rc.30` to `v0.1.0-rc.35` the Job also needs the default `gateway.mcp.driver=koinon`.
+3. Count the credentials that would move:
+
+   ```sh
+   kubectl -n <namespace> exec deploy/<release>-api -- koinon-api keys seal-mcp --dry-run
+   ```
+
+4. Move them:
+
+   ```sh
+   kubectl -n <namespace> exec deploy/<release>-api -- koinon-api keys seal-mcp
+   ```
+
+5. Check the result. The MCP credentials line must show `0 in v1`:
+
+   ```sh
+   kubectl -n <namespace> exec deploy/<release>-api -- koinon-api keys verify
+   ```
+
+An upgrade from `v0.1.0-rc.27` or an earlier release candidate straight to `v0.1.0-rc.42` is not
+supported. `v0.1.0-rc.28` and `v0.1.0-rc.29` have the command, but their chart activates no key with
+the default values: stop at `v0.1.0-rc.41`.
+
+### The values
 
 1. Remove `gateway.mode`, `gateway.standalone.*`, `gateway.model.driver` and `gateway.mcp.driver` from
    your values. The values schema refuses them.
@@ -289,8 +328,63 @@ test runs them. The source is the release notes
 6. If your install process must approve cluster-scoped objects, approve the new ClusterRole and
    ClusterRoleBinding (`<api name>-tokenreview-<namespace>`). They give koinon-api `create` on
    `tokenreviews` and nothing more.
+7. If you upgrade with `--reuse-values`, set the egress listener
+   ([The egress listener after the upgrade](#the-egress-listener-after-the-upgrade)).
 
-After the upgrade the chart no longer uses the Secret `koinon-otlp-token`. You can delete it.
+### Stop, migrate, start
+
+Upgrade to `v0.1.0-rc.42` with a stop, migrate, start. Stop the install with the `stop` block of
+[Back up and restore](/docs/operate/backup-restore/#1-stop), run `helm upgrade`, then start the install
+again with the `start` block of [the same page](/docs/operate/backup-restore/#4-start-held).
+
+The upgrade drops a table that the pods of an earlier release write. A pod of an earlier release
+stays not Ready on the new schema. The stop makes the upgrade safe: no pod of the earlier release runs
+while the migration Job runs.
+
+The migration Job refuses the upgrade while a v1 MCP credential remains. It then applies no migration.
+It refuses whether or not a gateway recipient key is active. The chart has no value that turns this
+check off. The log of the migration Job shows `koinon-api failed` and an error that starts with
+`stored MCP credentials are still envelope v1: <n> credential(s)`, where `<n>` is the count. Do the
+steps of [the required stop](#the-required-stop-seal-the-mcp-credentials), then upgrade again.
+
+### After the upgrade
+
+- Run `keys verify` again with the new release:
+
+  ```sh
+  kubectl -n <namespace> exec deploy/<release>-api -- koinon-api keys verify
+  ```
+
+  A koinon-api pod of the earlier release that still ran after the migration Job checked can have
+  stored a credential in v1. If the MCP credentials line shows more than `0 in v1`, run
+  `koinon-api keys seal-mcp` with the new release (try `--dry-run` first), and check again.
+- koinon-api refuses a new MCP credential with `Unavailable` (REST 503) until the gateway recipient
+  key Job has activated a key. Try again when the Job is done.
+- The chart no longer uses the Secret `koinon-otlp-token`. You can delete it.
+
+### The egress listener after the upgrade
+
+`gateway.mcp.koinon.egress.enabled` is `true` by default from `v0.1.0-rc.42`. An earlier chart had it
+off.
+
+- `helm upgrade -f values.yaml` of an install that never set the value turns the listener on.
+- `helm upgrade --reuse-values` keeps the default of the earlier chart, so the listener stays off.
+  Then an agent reaches no host, and koinon-api refuses a network or registry `environment_request`
+  with the reason `no_egress_listener`. Hosts that are already stored stay, and have no effect.
+
+To turn the listener on with `--reuse-values`, add `--set gateway.mcp.koinon.egress.enabled=true`, or
+put this in your values file:
+
+```yaml chart-values
+gateway:
+  mcp:
+    koinon:
+      egress:
+        enabled: true
+```
+
+To keep the listener off on purpose, set `gateway.mcp.koinon.egress.enabled: false` in your values
+file.
 
 ## Decisions
 
