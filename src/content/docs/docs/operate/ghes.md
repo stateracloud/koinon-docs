@@ -30,11 +30,15 @@ github.com. The connection test also tests the server through koinon-gateway, as
   through the Git Data API and pull requests.
 - The CA bundle is trusted for those calls. koinon-gateway also trusts it for the git requests of
   agents on this connection ([A private CA](/docs/operate/gateway/#a-private-ca)).
-- The sandbox network policy names your host instead of `github.com` and `api.github.com`. An agent
-  granted a repository on this connection can reach nothing else on GitHub.
-- The host must pass the platform's egress URL policy: private and internal addresses only when
-  `egress.allowedInternalHosts` lists them. An internal server also needs a
-  `networkPolicy.gatewayEgressTo` rule ([Code hosts](/docs/operate/gateway/#internal-code-hosts)).
+- Agents reach your host through koinon-gateway, not from the sandbox
+  ([Code hosts](/docs/operate/gateway/#code-hosts)). git in the sandbox sends its requests to the egress
+  listener of the gateway, and koinon-gateway connects to your host. The forge routes of an agent
+  granted a repository on this connection name your host instead of `github.com` and `api.github.com`.
+  The code-host grant of such an agent gives it no route to `github.com` or `api.github.com`.
+- The host must pass the egress URL policy of the platform: private and internal addresses only when
+  `egress.allowedInternalHosts` lists the host. When the host has an internal address, koinon-gateway
+  also needs a `networkPolicy.gatewayEgressTo` rule for its address range and port
+  ([Internal code hosts](/docs/operate/gateway/#internal-code-hosts)).
 - Workflow files stay protected. Koinon refuses changes under `.github/workflows/` and under any extra CI
   directories you set on the connection.
 - A scoped approval ([Scoped approvals](/docs/use/scoped-approvals/)) is tied to the connection and its
