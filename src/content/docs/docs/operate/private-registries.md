@@ -123,7 +123,7 @@ execution:
           - {cidr: 10.20.0.15/32, port: 5000}
 ```
 
-**No registry credentials for sandbox images.** At v0.1.0-rc.41 the image cache holds no credential, and
+**No registry credentials for sandbox images.** At v0.1.0-rc.42 the image cache holds no credential, and
 the chart has no pull Secret for sandbox images. So a sandbox image must be pullable without credentials
 from its upstream, or come from your own mirror (below). A credential path is tracked in
 [koinon#1665](https://github.com/stateracloud/koinon/issues/1665).
