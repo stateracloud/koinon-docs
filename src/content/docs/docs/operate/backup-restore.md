@@ -21,10 +21,10 @@ snapshots in its own bucket. The Koinon backup includes neither. To keep the Sub
 `atepg` and the snapshot bucket together. Without them, Koinon restores the homes from the checkpoint
 bucket and creates new sandboxes ([Install Agent Substrate](/docs/start/substrate/#before-the-first-sandbox)).
 
-The database alone is not a backup. Provider keys, connection secrets, MCP credentials, trace
-credentials and every agent's home-repository password are stored sealed under the keys, so a dump
-restored without them opens nothing. MCP credentials are also sealed to the gateway recipient key, so
-the key backup alone is not enough for them. Without that Secret `koinon-mcp-gateway` does not become
+The database alone is not a backup. Provider keys, connection secrets, trace credentials and every
+agent's home-repository password are stored sealed under the keys, so a dump restored without them
+opens nothing. MCP credentials are sealed to the gateway recipient key, not to the keys, so the key
+backup does not open them. Without that Secret `koinon-mcp-gateway` does not become
 ready, and each stored MCP credential is lost: each org must enter its MCP credentials again. Losing
 the keys loses every home checkpoint as well. Take all three backups (the database, the keys and the
 gateway key) together and keep them apart from each other's storage. The gateway key blocks do nothing

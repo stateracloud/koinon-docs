@@ -63,6 +63,11 @@ encryption keys is `<name>-kek`, or the Secret you set in `secrets.kek.existingS
    kubectl -n koinon get secret <name>-kek -o yaml > koinon-kek-backup.yaml
    ```
 
+   Back up the gateway recipient key too, with the KEK backup and the database dump
+   ([the gateway key](/docs/operate/backup-restore/#1-the-encryption-keys) on Back up and restore).
+   The Secret `<name>-gateway-recipient-key` holds the only copy of its private keys. Without it, no
+   stored MCP credential opens again, and `koinon-mcp-gateway` does not become ready after a restore.
+
 4. For a minor upgrade, back up the database too (the details, and how to check the dump, are on
    [Back up and restore](/docs/operate/backup-restore/)), because it is the only way back. Keep the dump with
    the key backup from the step above, and note the chart version you ran (`helm -n koinon list`).

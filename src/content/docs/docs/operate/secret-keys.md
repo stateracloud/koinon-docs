@@ -7,10 +7,13 @@ audience: [operator]
 ---
 
 Koinon stores provider API keys (and a provider's optional cost key), connection secrets (a GitHub
-App's private key), remote MCP server credentials, home repository passwords (the kopia repositories
-that hold agent home checkpoints) and trace destination credentials in Postgres as envelopes: each
-value has its own data key (DEK), wrapped by a key-encryption key (KEK) that lives in a Kubernetes
-Secret. This runbook says how to look after the KEKs. The design is in
+App's private key), home repository passwords (the kopia repositories that hold agent home
+checkpoints) and trace destination credentials in Postgres as envelopes: each value has its own data
+key (DEK), wrapped by a key-encryption key (KEK) that lives in a Kubernetes Secret. Remote MCP server
+credentials are not sealed by a KEK. koinon-api seals each one to the gateway recipient key, and
+koinon-gateway opens it. On `local`, koinon-api and koinon-reconciler can read that key too
+([The gateway key](/docs/operate/gateway/#the-gateway-key)). This runbook says how to look after the
+KEKs. The design is in
 [ADR 0056](https://github.com/stateracloud/koinon/blob/main/docs/adr/0056-model-providers-pricing-and-budgets-per-org.md); the sources for the numbers and
 the procedure are in [the research](https://github.com/stateracloud/koinon/blob/main/docs/research/kek-rotation.md).
 
@@ -19,7 +22,9 @@ the procedure are in [the research](https://github.com/stateracloud/koinon/blob/
 | What | Where | Who can read it |
 | --- | --- | --- |
 | KEKs | Secret `koinon-kek` (or `secrets.kek.existingSecret`): one file per KEK, named by its ID, plus `active` | `koinon-api` reads it through the Kubernetes API; `koinon-reconciler` mounts it. Nothing else does. |
-| Wrapped DEKs and ciphertext | `providers.api_key` and `providers.cost_api_key`, `connections.secret_envelope`, `mcp_servers.credential`, `home_repositories.password_envelope` and `home_repository_epochs.password_envelope` (an agent's first home repository, and each one that replaced it; the current one is the newest epoch), `trace_destinations.credentials` and `platform_trace_destination.credentials`, `saved_work.envelope` (uncommitted work saved from a stuck sandbox, sealed by koinon-api, gone after 14 days) in Postgres | Anyone with the database, but they need the KEK to open them. |
+| Wrapped DEKs and ciphertext | `providers.api_key` and `providers.cost_api_key`, `connections.secret_envelope`, `home_repositories.password_envelope` and `home_repository_epochs.password_envelope` (an agent's first home repository, and each one that replaced it; the current one is the newest epoch), `trace_destinations.credentials` and `platform_trace_destination.credentials`, `saved_work.envelope` (uncommitted work saved from a stuck sandbox, sealed by koinon-api, gone after 14 days) in Postgres | Anyone with the database, but they need the KEK to open them. |
+| MCP server credentials | `mcp_servers.credential` in Postgres, each sealed to the public half of the gateway recipient key (envelope v2). The public keys are in the table `gateway_recipient_keys` | Anyone with the database, but they need the private half of the gateway recipient key to open them. A KEK does not open them. A credential that an earlier release stored in envelope v1 stays sealed by a KEK until `keys seal-mcp` moves it, and no component serves it ([Upgrade from agentgateway](/docs/operate/gateway/#the-required-stop-seal-the-mcp-credentials)). |
+| Gateway recipient key, private half | Secret `<release>-gateway-recipient-key`. On `openbao` and `awskms` a KMS key of its own wraps it. On `local` it is stored as it is | Only the MCP gateway mounts it. On `openbao` and `awskms` the MCP gateway and the gateway key-admin Job can unwrap it; koinon-api and koinon-reconciler have no right on the wrapping key. koinon-api and koinon-reconciler can read the Secret; on `local` that gives them the key ([The gateway key](/docs/operate/gateway/#the-gateway-key)). |
 | Saved-work upload key | Secret `<release>-saved-work`, key `key` (random, created by `koinon-api` on first use, never overwritten) | `koinon-api` reads it through the Kubernetes API; `koinon-agentd` mounts it read-only. It signs agentd's posts of a stuck sandbox's work; it is not a KEK and opens nothing. |
 | Opened provider keys | Secret `koinon-gateway-providers` | Only the model gateway mounts it. |
 | Install ID | Table `install_identity` in Postgres (one UUID, written by the first migration, never changed) | Anyone with the database; it is not secret. A KEK wrapped by a KMS is bound to it (see "The install binding" below). |
@@ -99,6 +104,15 @@ used it exists. Retiring a KEK removes it from the Secret, not from your escrow.
 is lost, the values wrapped by it are lost, and that includes every home checkpoint whose repository
 password it sealed and the trace destination credentials it sealed: see [A lost KEK](#a-lost-kek).
 
+**Back up the gateway recipient key too.** The KEK backup does not hold it. Back up the Secret
+`<release>-gateway-recipient-key` with the KEK backup and the database dump: the
+`backup-gateway-key` block of
+[Back up and restore](/docs/operate/backup-restore/#1-the-encryption-keys). On `openbao` and
+`awskms` the backup holds the private keys wrapped, so it opens only with the same wrapping key. If
+the gateway recipient key or its wrapping key is lost, the MCP gateway does not become ready, and
+each stored MCP credential is lost: each org must enter its MCP credentials again. A KEK cannot open
+them.
+
 The Secret is not part of the Helm release, so `helm uninstall` leaves it, and so does a GitOps prune.
 Delete it yourself when you delete the database.
 
@@ -110,9 +124,9 @@ with `kubectl apply` and nothing is lost. If the KEK was just deleted from the S
 running koinon-api pods may still hold it in memory for about a minute (they reload the Secret every
 minute), but they cannot export it: only your escrow brings it back, so check it before you go on.
 Only when no copy exists anywhere, give it up. **Know what it costs:** every credential the KEK
-sealed (provider and cost keys, connection secrets, MCP server credentials, trace destination
-credentials) must be entered again, and **every home checkpoint of an agent whose kopia repository
-password the KEK sealed is gone**: that password exists only in `home_repositories.password_envelope`
+sealed (provider and cost keys, connection secrets, trace destination credentials, and an MCP server
+credential still in envelope v1) must be entered again, and **every home checkpoint of an agent
+whose kopia repository password the KEK sealed is gone**: that password exists only in `home_repositories.password_envelope`
 (and `home_repository_epochs.password_envelope`), sealed by the KEK, so without the KEK the repository
 cannot be opened by anyone. If the lost KEK was the active one and the Secret now has no usable
 `active` entry, `keys forget` cannot run yet: see
@@ -136,10 +150,9 @@ database URL, before it asks anything. It also switches off the server's
 `idle_in_transaction_session_timeout` for the lock's transaction, so a short server timeout does not
 end the run. Then:
 
-- Provider keys and cost keys, connection secrets, MCP server and trace destination credentials sealed
-  with it are marked lost. Their pages say "credential lost" and ask for the value again (an MCP
-  server keeps its header and prefix); nothing uses them until then. A declared one is stored again
-  from its Secret.
+- Provider keys and cost keys, connection secrets, trace destination credentials, and an MCP server
+  credential still in envelope v1, sealed with it are marked lost. Their pages say "credential lost"
+  and ask for the value again; nothing uses them until then. A declared one is stored again from its Secret.
 - Saved work sealed with it expires, as it does after its retention.
 - An agent whose current home repository password was sealed with it starts a new home repository,
   sealed with the active KEK, and its next sandbox starts with a fresh home: its earlier checkpoints
@@ -728,9 +741,10 @@ before.
 Use this when the KMS key is gone for good and no copy of the KEKs it wrapped exists anywhere (a
 KEK Secret backup holds only their ciphertext, so it does not help). If the key can still be brought
 back (an AWS deletion that is only pending, a transit key restored from an OpenBao snapshot), do that
-instead: nothing is lost. What you lose is what [A lost KEK](#a-lost-kek) lists: provider, connection,
-MCP server and trace credentials (people enter them again), saved work, and every home checkpoint
-whose kopia repository password the KEK sealed (the password exists nowhere else).
+instead: nothing is lost. What you lose is what [A lost KEK](#a-lost-kek) lists: provider, connection
+and trace credentials, and an MCP server credential still in envelope v1 (people enter them again),
+saved work, and every home checkpoint whose kopia repository password the KEK sealed (the password
+exists nowhere else).
 
 The hard case is a lost key that wrapped the **active** KEK. koinon-api needs an active KEK to start,
 and once the dead entries are out of the Secret `active` names a KEK that is not there, so the key set
