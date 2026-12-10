@@ -411,9 +411,7 @@ wrong keys shows in the start-up log and in `keys status`.
 
 The block reads `koinon-replicas.txt`, which the stop step wrote, and scales the API, the reconciler,
 agentd and (when it exists) `koinon-mcp-gateway` back to those counts. It fails with "run stop in this
-directory first" when the file is missing. The counts matter: with fewer `koinon-api`, reconciler or
-`koinon-mcp-gateway` copies than the chart expects, new MCP credentials stay in envelope v1. Start the API
-and reconciler first, then agentd. The API, the reconciler and agentd log "restore-hold" and report
+directory first" when the file is missing. Start the API and reconciler first, then agentd. The API, the reconciler and agentd log "restore-hold" and report
 `koinon_restore_hold 1` on `/metrics`. On the chart way (`restoreHold: true` in the values),
 `koinon-mcp-gateway` also starts held: `/readyz` answers 200, and the MCP and model paths refuse requests
 with 503. On the `kubectl set env` way the variable is set on the API, the reconciler and agentd only, and
@@ -422,9 +420,7 @@ the gateway is not held:
 ```sh e1=start
 NS=${NS:-koinon}
 REL=${REL:-koinon}
-# Each Deployment goes back to the replica count that stop noted in koinon-replicas.txt. The MCP credential format
-# gate counts the copies: with fewer koinon-api, reconciler or koinon-mcp-gateway copies than the chart expects, new
-# MCP credentials stay in envelope v1.
+# Each Deployment goes back to the replica count that stop noted in koinon-replicas.txt.
 test -s koinon-replicas.txt || { echo "koinon-replicas.txt is missing: run stop in this directory first" >&2; false; }
 replicas() { awk -v d="$1" '$1 == d {print $2}' koinon-replicas.txt; }
 kubectl -n "$NS" scale deployment/"$REL"-api --replicas="$(replicas api)"
@@ -556,7 +552,7 @@ NS=${NS:-koinon}
 REL=${REL:-koinon}
 # A hold that the chart set (restoreHold=true, as in values-restore.yaml) is released by the chart: it also mounts the
 # deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
-# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
+# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/koinon/charts/koinon with --version in HELM_ARGS).
 # A hold that the hold block set with `set env` is cleared by unsetting the variable.
 # The values are read first: a failing `helm get values` stops the block (set -e) instead of taking the else branch.
 vals=$(helm -n "$NS" get values "$REL" --all)

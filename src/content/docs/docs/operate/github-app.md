@@ -53,7 +53,9 @@ The installation ID is the number at the end of the installation's settings URL:
 
 In Koinon, open Connections and choose Connect GitHub. Enter the App ID, the installation ID and the
 private key. Koinon checks the App, the installation and a short-lived token before it saves the
-connection. Only org admins and owners can connect GitHub.
+connection. Only org admins and owners can connect GitHub. The connection test also tests the host
+through koinon-gateway, as agents reach it
+([The connection test](/docs/operate/gateway/#the-connection-test)).
 
 ## GitHub Enterprise Server
 

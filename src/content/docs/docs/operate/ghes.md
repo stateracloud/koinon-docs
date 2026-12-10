@@ -21,17 +21,20 @@ and the private key, then open the section GitHub Enterprise Server and enter:
   include (PEM certificates only).
 
 Koinon checks the App, the installation and a short-lived token before it saves the connection, as for
-github.com.
+github.com. The connection test also tests the server through koinon-gateway, as agents reach it
+([The connection test](/docs/operate/gateway/#the-connection-test)).
 
 ## What changes
 
 - Koinon reaches the REST API at `/api/v3` on that host for the App flow, installation tokens, commits
   through the Git Data API and pull requests.
-- The CA bundle is trusted for those calls and for git in sandboxes.
+- The CA bundle is trusted for those calls. koinon-gateway also trusts it for the git requests of
+  agents on this connection ([A private CA](/docs/operate/gateway/#a-private-ca)).
 - The sandbox network policy names your host instead of `github.com` and `api.github.com`. An agent
   granted a repository on this connection can reach nothing else on GitHub.
 - The host must pass the platform's egress URL policy: private and internal addresses only when
-  `egress.allowedInternalHosts` lists them.
+  `egress.allowedInternalHosts` lists them. An internal server also needs a
+  `networkPolicy.gatewayEgressTo` rule ([Code hosts](/docs/operate/gateway/#internal-code-hosts)).
 - Workflow files stay protected. Koinon refuses changes under `.github/workflows/` and under any extra CI
   directories you set on the connection.
 - A scoped approval ([Scoped approvals](/docs/use/scoped-approvals/)) is tied to the connection and its

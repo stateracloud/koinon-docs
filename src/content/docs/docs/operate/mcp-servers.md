@@ -155,7 +155,7 @@ any other address that the IANA special-purpose registries mark as not globally 
 `240.0.0.0/4`, `198.18.0.0/15` and the documentation ranges), at an IPv6 address that carries an IPv4
 address (such as NAT64 or 6to4), at an IPv6 address with a zone (`fe80::1%eth0`), at a name
 without a dot, or at a Service in Koinon's own namespace. This is the policy for model providers too
-([ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/adr/0136-url-policy-refuses-non-global-addresses.md)).
+([ADR 0136](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.42/docs/adr/0136-url-policy-refuses-non-global-addresses.md)).
 A platform admin allows an internal server in the chart value `egress.allowedInternalHosts` (the old name
 `providers.allowedInternalHosts` still works for one more release) and, with the chart's gateway egress
 policy on, in `networkPolicy.gatewayEgressTo`. An address in `egress.allowedInternalHosts` passes the URL
