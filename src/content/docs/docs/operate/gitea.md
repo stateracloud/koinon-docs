@@ -13,7 +13,7 @@ repositories of the agent's grant, and the token that can write never leaves Koi
 [ADR 0063](https://github.com/stateracloud/koinon/blob/main/docs/adr/0063-forge-credential-classes.md)
 has the reasoning. Koinon's UI shows the same steps while you connect.
 
-You need a Gitea server that Koinon and the agents' sandboxes can reach (the connector reads the `/api/v1` REST
+You need a Gitea server that koinon-api and koinon-gateway can reach (the connector reads the `/api/v1` REST
 API; ADR 0062 was checked against Gitea 28.2), and admin rights on the repositories the agents will use.
 
 ## 1. Create a bot
@@ -64,11 +64,15 @@ Koinon runs a check that writes nothing to Gitea and shows each step's result:
    it should be exactly the repositories you added. The check fails only when the bot sees none or can
    push to none;
 4. the read token cannot write: Koinon sends a write that Gitea must refuse before it reads the request,
-   so nothing is created. If Gitea accepts it, the token has a write scope and must be replaced.
+   so nothing is created. If Gitea accepts it, the token has a write scope and must be replaced;
+5. the `gateway` check: koinon-gateway reaches the server as agents reach it
+   ([The connection test](/docs/operate/gateway/#the-connection-test)).
 
 The host must pass the platform's egress URL policy: a private or internal address works only when
 `egress.allowedInternalHosts` lists it ([Models](/docs/operate/models/) explains the same rule for model
-providers).
+providers). Agents reach the server through koinon-gateway. An internal server also needs a
+`networkPolicy.gatewayEgressTo` rule, and a private CA goes in the CA bundle of the connection
+([Code hosts](/docs/operate/gateway/#code-hosts)).
 
 A GitOps install can declare the connection with a Secret instead of the form; the keys are `baseUrl`,
 `readToken` and `writeToken`, plus the optional CA bundle and CI directories.
