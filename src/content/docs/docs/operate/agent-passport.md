@@ -18,13 +18,20 @@ in [Check an agent passport](/docs/operate/passport-receivers/). The design is i
 
 | What | Where | Who can read it |
 | --- | --- | --- |
-| The issuer | The origin (scheme and host) of the public URL (`publicUrl`, or the Ingress or HTTPRoute host). koinon-api serves `/.well-known/openid-configuration` and `/.well-known/jwks.json` under it, without sign-in. | Anyone. It is not secret. |
+| The issuer | The origin (scheme and host) of the public URL (`publicUrl`, or the Ingress or HTTPRoute host), else the in-cluster URL of koinon-api. koinon-api serves `/.well-known/openid-configuration` and `/.well-known/jwks.json` under it, without sign-in. | Anyone. It is not secret. |
 | The signing keys | Table `passport_signing_keys` in Postgres: one row for each key, with its `kid`, its public key and its state. The private key is an envelope sealed to the gateway key. | Only the MCP gateway opens a private key. koinon-api reads the public keys, and may set a key to `revoked` (the emergency rotation) and to nothing else. |
 | The pairwise secret | Table `passport_pairwise_secret` in Postgres: one row, 32 random bytes in an envelope under the KEK, and its version. | koinon-api and koinon-reconciler, which have the KEK. The gateway has no grant on it. |
 | A record of each passport | Table `passport_mints`: the `jti`, the org, the agent, the run, the audience and the times. It never holds a passport. | Anyone with the database. It is not secret. |
 
-Without a public URL there is no issuer: koinon-api serves no passport documents and the gateway signs no
-passport. The chart gives koinon-api and the gateway the same issuer from one value, so the two never differ.
+Without a public URL the issuer is the in-cluster URL of koinon-api, for example
+`http://koinon-api.koinon.svc.cluster.local:8080`. Koinon's own tool servers check passports against the key table,
+so they work in every install. A tool server outside the cluster cannot read the issuer's keys there: set
+`publicUrl` before an org admin turns on the passport for such a server. The chart gives koinon-api and the gateway
+the same issuer from one value, so the two never differ.
+
+The MCP path needs the gateway key (`gateway.mcp.koinon.recipientKey.enabled`, on by default). Without it the gateway
+signs no passport: it logs an error at start and refuses each call to Koinon's own tool servers, and to an org's
+server with the passport on, with `passport_unavailable`.
 
 Check that the gateway can sign: the metric `koinon_gateway_passport_signer_ready` is 1 while a gateway pod has an
 issuer and a current signing key, and 0 otherwise.

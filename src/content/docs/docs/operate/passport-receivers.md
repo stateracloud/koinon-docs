@@ -15,9 +15,20 @@ checks passports. How the install makes and rotates its keys is in
 A passport is valid for one server only, for 5 minutes by default and 15 minutes at most. Check every passport you get. Never pass it on
 to another server: it is not valid there.
 
+## Where the passport is
+
+The passport is in the request header `Koinon-Passport`, never in `Authorization`. `Authorization` stays for the
+sign-in of your server, so a server with its own token or credential gets both. The header holds exactly one passport.
+
+Only `tools/call` and `tools/list` requests carry a passport. The other messages of an MCP session (`initialize`,
+notifications, `ping`) carry none: the gateway shares one session among the calls of an agent. Do not refuse them
+for that.
+
 ## The issuer and its keys
 
 The issuer is the origin of the install, for example `https://koinon.example.com`. Ask the Koinon operator for it.
+An install that has no public URL uses the in-cluster URL of koinon-api as its issuer. Then only a server in the same
+cluster can read the documents below; a server outside it needs the operator to set a public URL first.
 Two documents under it answer without sign-in:
 
 - `GET <issuer>/.well-known/openid-configuration`: `issuer`, `jwks_uri` (`<issuer>/.well-known/jwks.json`),
@@ -62,11 +73,20 @@ is no `nbf`. All Koinon claims are in one JSON object named `koinon.dev`:
 | `run` | The run that makes the call, when there is one. |
 | `task` | The task of the run, when there is one. |
 | `requested_by` | Who asked for the work: `kind` (`user`, `trigger` or `agent`) and `id`. |
-| `scope` | What the passport is for, at most 1 KiB. |
+| `scope` | The MCP method: `tools/call` or `tools/list`. Refuse a passport whose `scope` is not the method of the request. |
+| `tool` | The exact name of the called tool, on a `tools/call` passport only. Refuse a call to another tool. |
+| `approval` | On an approved call only: `decision` (`ask` or `allow`), `approvers` (the people who approved, not for `allow`), `scope` (`id`, `kind`, `exp` of the approval scope, when there is one) and `args_sha256`, the SHA-256 in hex of the approved arguments. |
 
 Koinon leaves out a claim that has no value. It never sends `null` or an empty string.
 
-**On an org's own server**, `sub` and the IDs of `org`, `run`, `task` and `requested_by` are pairwise values:
+An approved call that Koinon makes for an agent has `act` at the top level: `{"sub": "mcp-exec"}`, Koinon's executor
+(RFC 8693). `sub` is still the agent that asked. To bind the passport to the call, compare `args_sha256` with the
+SHA-256 of the arguments in the canonical JSON form: the object keys sorted, no white space.
+
+A passport with no `run` is a discovery passport: Koinon lists the tools of your server. Its subject is fixed for the
+org, its `scope` is `tools/list`, and it names no agent or task.
+
+**On an org's own server**, `sub` and the IDs of `org`, `run`, `task`, `requested_by` and `approval` are pairwise values:
 opaque strings that only your server gets. They stay the same from one passport to the next, so you can use `sub`
 as the stable ID of the agent. Two servers never get the same value for one agent. The values change in three
 cases, and then you map them again:
