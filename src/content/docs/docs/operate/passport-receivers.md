@@ -82,7 +82,8 @@ Koinon leaves out a claim that has no value. It never sends `null` or an empty s
 An approved call that Koinon makes for an agent has `act` at the top level: `{"sub": "mcp-exec"}`, Koinon's executor
 (RFC 8693). `sub` is still the agent that asked. To bind the passport to the call, compare `args_sha256` with the
 SHA-256 of the arguments in Koinon's canonical JSON form: the object keys sorted, no white space, numbers as sent,
-and `<`, `>` and `&` in strings written as `\u003c`, `\u003e` and `\u0026` (the form of Go's `encoding/json`).
+and `<`, `>`, `&`, U+2028 and U+2029 in strings written as `\u003c`, `\u003e`, `\u0026`, `\u2028` and `\u2029` (the form of
+Go's `encoding/json`).
 
 A passport with no `run` is a discovery passport: Koinon lists the tools of your server. Its subject is fixed for the
 org, its `scope` is `tools/list`, and it names no agent or task.
