@@ -2,12 +2,14 @@
 title: "Agent passport: issuer, keys and rotation"
 description: How Koinon signs agent passports, where the signing keys and the pairwise secret live, and how to rotate them on schedule and after a leak.
 area: tenancy-identity
-tags: [identity, encryption, gateway]
+tags: [identity, encryption, gateway, audit]
 audience: [operator]
 ---
 
-An agent passport is a short-lived signed token that names the agent behind a tool call. koinon-gateway sends
-one to a tool server with each call, and the server checks it against the install's public keys. This page says
+An agent passport is a short-lived signed token that names the agent behind a tool call. koinon-gateway signs
+it, and a tool server checks it against the install's public keys. Koinon's own tool servers always get a passport.
+An org's own MCP server gets one only when an org admin turns on its passport setting; it is off for every server
+that an org connects. This page says
 how an operator runs the issuer, the signing keys and the pairwise secret. How a tool server checks a passport is
 in [Check an agent passport](/docs/operate/passport-receivers/). The design is in
 [ADR 0073](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/adr/0073-agent-passport.md).
@@ -17,8 +19,8 @@ in [Check an agent passport](/docs/operate/passport-receivers/). The design is i
 | What | Where | Who can read it |
 | --- | --- | --- |
 | The issuer | The origin (scheme and host) of the public URL (`publicUrl`, or the Ingress or HTTPRoute host). koinon-api serves `/.well-known/openid-configuration` and `/.well-known/jwks.json` under it, without sign-in. | Anyone. It is not secret. |
-| The signing keys | Table `passport_signing_keys` in Postgres: one row for each key, with its `kid`, its public key and its state. The private key is an envelope sealed to the gateway key. | Only the MCP gateway opens a private key. koinon-api reads the public keys only. |
-| The pairwise secret | Table `passport_pairwise_secret` in Postgres: one row, 32 random bytes in an envelope under the KEK, and its version. | koinon-api, with the KEK. The gateway has no grant on it. |
+| The signing keys | Table `passport_signing_keys` in Postgres: one row for each key, with its `kid`, its public key and its state. The private key is an envelope sealed to the gateway key. | Only the MCP gateway opens a private key. koinon-api reads the public keys, and may set a key to `revoked` (the emergency rotation) and to nothing else. |
+| The pairwise secret | Table `passport_pairwise_secret` in Postgres: one row, 32 random bytes in an envelope under the KEK, and its version. | koinon-api and koinon-reconciler, which have the KEK. The gateway has no grant on it. |
 | A record of each passport | Table `passport_mints`: the `jti`, the org, the agent, the run, the audience and the times. It never holds a passport. | Anyone with the database. It is not secret. |
 
 Without a public URL there is no issuer: koinon-api serves no passport documents and the gateway signs no
@@ -86,12 +88,12 @@ kubectl -n koinon exec -it deploy/koinon-api -- koinon-api keys passport-rotate 
 It sets every published key (`next`, `current` and `previous`) to `revoked` and writes one install audit event
 (`passport.key.rotate_emergency`). On a terminal it asks first; add `--yes` to skip the question.
 
-- Each gateway pod finds the change within 30 s while it can read the key table. It drops its cached passports and
-  makes a new key that signs at once.
-- New passports use the new key from then on. A receiver accepts an old passport until it reads the JWK set again:
-  at most 300 s, the `max-age` of the JWK set.
-- **After a leak of the gateway key,** rotate the gateway key first, then run the emergency passport rotation.
-  The scheduled rotation alone is not enough: the old passport key would sign for up to 24 hours more.
+- Each gateway pod finds the change within 30 s while it can read the key table. One pod makes a new key that signs
+  at once, and the other pods load it.
+- New passports use the new key within 30 s. A receiver accepts an old passport until it reads the JWK set again:
+  about 300 s, the `max-age` of the JWK set.
+- **After a leak of the gateway key,** rotate the gateway key first. Run the emergency passport rotation once the
+  new gateway key is active: a passport key made before that is sealed to the old gateway key. The scheduled rotation alone is not enough: the old passport key would sign for up to 24 hours more.
 
 ## The pairwise secret
 
@@ -123,5 +125,5 @@ owners of those servers: they see new subjects and must map them again. The secr
 
 - An edit of a server's URL changes all the pairwise values of that server, because the URL is the audience.
 - koinon-api builds the claims and serves the JWK set. A compromised koinon-api can make outside receivers accept a
-  passport that it chose, but it never holds a private passport key, so nothing must be rotated when the
+  passport that it chose, but it never holds a private passport key, so you need not rotate a key when the
   compromise ends.
