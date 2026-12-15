@@ -1,6 +1,6 @@
 ---
 title: Metrics
-description: The Prometheus metrics koinon-api, koinon-reconciler and koinon-agentd expose, and how to scrape them.
+description: The Prometheus metrics koinon-api, koinon-reconciler, koinon-agentd and koinon-gateway expose, and how to scrape them.
 area: install-operations
 tags: [metrics]
 audience: [operator]
@@ -140,6 +140,38 @@ carry-over that keeps failing (the koinon-api log says why). The chart renders t
 
 Without prometheus-operator, load the same two rules into your own Prometheus.
 
+## koinon-gateway: call latency
+
+koinon-gateway serves its metrics on the `stats` port (15020) of the mcp-gateway and the model-gateway
+Services. `networkPolicy.metricsFrom` admits the scrapers (see [Letting Prometheus in](#letting-prometheus-in)).
+This section lists the latency of model and MCP calls. The gateway exports other metrics too; the
+[gateway page](/docs/operate/gateway/) names the ones an operator acts on.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `koinon_gateway_model_request_duration_seconds` | histogram | `result`; `provider_type`: `anthropic`, `openai`, `openrouter`, `other` | Time of a model call that koinon-gateway sent to a provider, from its arrival at koinon-gateway to the end of the answer (to the head of an error answer). |
+| `koinon_gateway_model_upstream_duration_seconds` | histogram | `result`; `provider_type` | Time of the same call from its send to the provider to the same end. The difference to the request duration is the time of koinon-gateway before the send. |
+| `koinon_gateway_model_time_to_first_token_seconds` | histogram | `provider_type`; `format`: `openai`, `anthropic`, `responses`, `other` | Time of a streamed model call from its arrival at koinon-gateway to the first bytes of the answer's body from the provider. The client can get them a little later, because koinon-gateway holds back a partial event. An answer that is not a stream has no sample. |
+| `koinon_gateway_mcp_calls_total` | counter | `outcome`: `ok`, `tool_error`, `refused_grant`, `refused_guard`, `upstream_error`, `card_changed`, `refused_busy` | MCP tool calls that ended, by the outcome of the call's audit row. |
+| `koinon_gateway_mcp_call_duration_seconds` | histogram | `outcome` | Time of an MCP tool call from its arrival at koinon-gateway to its end. |
+
+- **`result`** is the result of the call, as in `koinon_gateway_model_requests_total`. A call that
+  koinon-gateway refuses itself and never sends to a provider (for example over a budget, with the
+  provider's circuit breaker open, or with the gateway copy busy) has no latency sample. The counter
+  counts it.
+- **Buckets of the two model durations**, in seconds: 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
+  30, 60, 120, 300, 600. A model call can last up to the maximum stream length (600 s by default). With
+  a longer maximum, a longer call counts in the `+Inf` bucket only.
+- **Buckets of the time to first token**, in seconds: 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1,
+  0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120.
+- **Buckets of the MCP call duration**, in seconds: 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
+  60, 120, 300. A call with a person's approval can take two call timeouts, 240 s with the default of
+  2 minutes. With a longer call timeout, a longer call counts in the `+Inf` bucket only.
+- **An MCP call in the ask tier** includes the wait for the person's decision. A high MCP call duration
+  alone therefore does not show a slow MCP server.
+- **A `search_tools` call** of an agent with the progressive tool surface counts in both MCP metrics,
+  with the outcome of its audit row, as a `tools/call` does. So does a `call_tool` call.
+
 ## Scraping
 
 The chart gives each component a metrics Service, `<release>-koinon-<component>-metrics` (port
@@ -198,5 +230,6 @@ whose CNI does not enforce NetworkPolicy the port is open to every pod either wa
 
 Run traces (ADR 0023 sends them only to an OTLP endpoint an org or platform admin supplies; ADR 0074
 routes them through a Koinon trace router to each org's backend, after v0.1.0) and
-further metrics: queue depth, per-provider model latency, the gateways' own metrics in a Koinon
+further metrics: queue depth, model latency per provider entry (the latency histograms above have the
+provider type only), the gateways' own metrics in a Koinon
 dashboard, and alerting rules.
