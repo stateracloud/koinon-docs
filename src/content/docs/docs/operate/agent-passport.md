@@ -22,9 +22,9 @@ An org admin or owner turns it on, for one server at a time:
 2. Turn on **Send an agent passport**.
 
 The **Agent passport** column of the Servers page shows `On` or `Off` for each server. Each change writes the org
-audit event `mcp_server.passport.set`. From the next call, the gateway sends that server a passport on each
-`tools/call` and `tools/list` request, in the header `Koinon-Passport`. A passport is valid only for the URL of the
-server, so a server outside the cluster needs a public URL (see below).
+audit event `mcp_server.passport.set`. When the gateway gets the new state, it sends that server a passport on
+each `tools/call` and `tools/list` request, in the header `Koinon-Passport`. A server outside the cluster can check
+a passport only when the install has a public URL (see below).
 
 ## What is where
 
@@ -74,7 +74,8 @@ The gateway rotates the keys itself. You run nothing.
   60 s of clock skew), then it is `retired`.
 - Each gateway pod reads the key table every 10 seconds.
 - A passport is always signed with the current key. The gateway keeps a passport for 75 % of its lifetime, and
-  removes every kept passport when the signing key changes.
+  removes every kept passport when the signing key changes. When koinon-api does not answer, the gateway uses the
+  kept passport until it expires.
 
 Each step writes an install audit event: `passport.key.create`, `passport.key.rotate` (with the reason
 `schedule`, `gateway_key` or `no_current`) and `passport.key.retire`. An event holds `kid` values, never key
@@ -91,8 +92,9 @@ published passport key is still sealed to it. The steps of a gateway key rotatio
 
 When a person approves a call, Koinon's executor (`mcp-exec`) makes the call for the agent. The gateway gets one
 approval passport for each such call, and never keeps it for a second call: the token service checks the approval
-each time, so a call that already ran gets no passport. Before the call, the gateway reads the tool list of the
-server again with a discovery passport, which names no agent and no run. A tool whose text changed after the
+each time, so a call that already ran gets no passport. Before the call, when the last check of the tool list of
+the server is older than 30 s, the gateway reads the list again with a discovery passport, which names no agent and
+no run. A tool whose text changed after the
 approval is refused, and nothing goes to the server.
 
 ## When a call gets no passport
@@ -118,10 +120,12 @@ reason as verdict. The reason is fixed, and each reason has a class:
 | `passport_audience_refused` | final | The URL of the server is not a server of the org. |
 | `passport_approval_refused` | final | The approval of an executor's call is not approved now, already ran, or is for another server, tool or arguments. |
 | `passport_invalid_request` | final | koinon-api does not know the org, the agent, the run or the approval of the request. |
+| `passport_unknown` | final | koinon-api refused with a code that this version of the gateway does not know. |
 | Any other `passport_` reason | final | The passport failed a check of the gateway, for example `passport_issuer` or `passport_signature`. Check that koinon-api and the gateway have the same issuer. |
 
-The gateway sends a passport only on a request whose JSON-RPC method it can read. A request whose method it cannot
-read gets no passport and is not sent.
+The gateway sends a passport only on a request whose JSON-RPC method it can read, only to the host of the server, and
+to an org's server only over https (or to a loopback address). A request that breaks one of these rules gets no
+passport and is not sent.
 
 ## Custody
 
