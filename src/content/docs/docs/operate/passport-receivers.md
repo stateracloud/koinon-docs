@@ -21,8 +21,12 @@ The passport is in the request header `Koinon-Passport`, never in `Authorization
 sign-in of your server, so a server with its own token or credential gets both. The header holds exactly one passport.
 
 Only `tools/call` and `tools/list` requests carry a passport. The other messages of an MCP session (`initialize`,
-notifications, `ping`) carry none: the gateway shares one session among the calls of an agent. Do not refuse them
-for that.
+notifications, `ping`, a JSON-RPC response, the `GET` of the stream and the `DELETE` at the end of the session)
+carry none: the gateway shares one session among the calls of an agent. Do not refuse them for that. Refuse a
+`tools/call` or a `tools/list` that has no passport.
+
+The gateway can send one passport with more than one request: the passport of a run, a scope and a tool serves the
+calls of that tool in that run for 75 % of its lifetime. A passport of an approved call serves that call only.
 
 ## The issuer and its keys
 
@@ -86,7 +90,8 @@ and `<`, `>`, `&`, U+2028 and U+2029 in strings written as `\u003c`, `\u003e`, `
 Go's `encoding/json`).
 
 A passport with no `run` is a discovery passport: Koinon lists the tools of your server. Its subject is fixed for the
-org, its `scope` is `tools/list`, and it names no agent or task.
+org, its `scope` is `tools/list`, and it names no agent or task. Koinon lists your tools with it when it probes your
+server, and just before an approved call, to check that the tool did not change after the approval.
 
 **On an org's own server**, `sub` and the IDs of `org`, `run`, `task`, `requested_by` and `approval` are pairwise values:
 opaque strings that only your server gets. They stay the same from one passport to the next, so you can use `sub`
@@ -102,4 +107,4 @@ cases, and then you map them again:
 ## Log the jti
 
 Log the `jti` of each passport you accept. Koinon records the `jti` of each passport it makes, so the two logs
-join on it. Never log the passport itself: it is a credential for your server until it expires.
+join on it. One `jti` can be in more than one of your log lines (see "Where the passport is"). Never log the passport itself: it is a credential for your server until it expires.

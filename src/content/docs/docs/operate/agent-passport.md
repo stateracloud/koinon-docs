@@ -14,6 +14,18 @@ how an operator runs the issuer, the signing keys and the pairwise secret. How a
 in [Check an agent passport](/docs/operate/passport-receivers/). The design is in
 [ADR 0073](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/adr/0073-agent-passport.md).
 
+## Turn on the passport for a server
+
+An org admin or owner turns it on, for one server at a time:
+
+1. Open the server page and find the section **Agent passport**.
+2. Turn on **Send an agent passport**.
+
+The **Agent passport** column of the Servers page shows `On` or `Off` for each server. Each change writes the org
+audit event `mcp_server.passport.set`. From the next call, the gateway sends that server a passport on each
+`tools/call` and `tools/list` request, in the header `Koinon-Passport`. A passport is valid only for the URL of the
+server, so a server outside the cluster needs a public URL (see below).
+
 ## What is where
 
 | What | Where | Who can read it |
@@ -61,6 +73,8 @@ The gateway rotates the keys itself. You run nothing.
 - The old key becomes `previous`. It stays in the JWK set for 960 s (the longest passport lifetime, 900 s, plus
   60 s of clock skew), then it is `retired`.
 - Each gateway pod reads the key table every 10 seconds.
+- A passport is always signed with the current key. The gateway keeps a passport for 75 % of its lifetime, and
+  removes every kept passport when the signing key changes.
 
 Each step writes an install audit event: `passport.key.create`, `passport.key.rotate` (with the reason
 `schedule`, `gateway_key` or `no_current`) and `passport.key.retire`. An event holds `kid` values, never key
@@ -72,6 +86,42 @@ When the active gateway key changes, the gateway makes a new `next` passport key
 That key signs after its 24 hours in the JWK set, before the 30 days end. The old gateway key cannot retire while a
 published passport key is still sealed to it. The steps of a gateway key rotation are in
 [The gateway recipient key](https://github.com/stateracloud/koinon/blob/v0.1.0-rc.41/docs/dev/gateway-recipient-key.md).
+
+## Approved calls
+
+When a person approves a call, Koinon's executor (`mcp-exec`) makes the call for the agent. The gateway gets one
+approval passport for each such call, and never keeps it for a second call: the token service checks the approval
+each time, so a call that already ran gets no passport. Before the call, the gateway reads the tool list of the
+server again with a discovery passport, which names no agent and no run. A tool whose text changed after the
+approval is refused, and nothing goes to the server.
+
+## When a call gets no passport
+
+A call to a server that wants a passport, and gets none, is refused before the gateway sends anything to the
+server. The agent gets a tool error `refused: <reason>`. The call log holds the call as `refused_guard`, with the
+reason as verdict. The reason is fixed, and each reason has a class:
+
+- **Transient:** a later try can pass. For an approved call, koinon-api tries the call again.
+- **Final:** a later try gives the same answer. For an approved call, the approval ends.
+
+| Reason | Class | What it means |
+| --- | --- | --- |
+| `passport_unavailable` | transient | The gateway has no signer (no gateway key), the state has no org for the caller, koinon-api did not answer, or the gateway could not read the key table. |
+| `passport_no_signing_key` | transient | The gateway pod holds no key that may sign now. |
+| `passport_key_expiring` | transient | The current key stops signing before the passport would expire. |
+| `passport_unknown_key` | transient | The key table of the gateway does not hold the signing key yet. |
+| `passport_no_run` | final | The caller has no run: only an agent in a run, the executor with an approval and the prober get a passport. |
+| `passport_run_ended` | final | The run ended. |
+| `passport_agent_archived`, `passport_agent_paused` | final | The agent is archived, or it does not run now. |
+| `passport_over_budget` | final | A spend limit is reached. |
+| `passport_scope_revoked` | final | The approval scope is revoked, expired or unknown. |
+| `passport_audience_refused` | final | The URL of the server is not a server of the org. |
+| `passport_approval_refused` | final | The approval of an executor's call is not approved now, already ran, or is for another server, tool or arguments. |
+| `passport_invalid_request` | final | koinon-api does not know the org, the agent, the run or the approval of the request. |
+| Any other `passport_` reason | final | The passport failed a check of the gateway, for example `passport_issuer` or `passport_signature`. Check that koinon-api and the gateway have the same issuer. |
+
+The gateway sends a passport only on a request whose JSON-RPC method it can read. A request whose method it cannot
+read gets no passport and is not sent.
 
 ## Custody
 
