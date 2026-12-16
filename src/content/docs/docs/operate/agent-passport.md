@@ -74,8 +74,9 @@ The gateway rotates the keys itself. You run nothing.
   60 s of clock skew), then it is `retired`.
 - Each gateway pod reads the key table every 10 seconds.
 - A passport is always signed with the current key. The gateway keeps a passport for 75 % of its lifetime, and
-  removes every kept passport when the signing key changes. When koinon-api does not answer, the gateway uses the
-  kept passport until it expires.
+  removes every kept passport when the signing key changes. When koinon-api does not answer, or the answer is a
+  transient refusal (see the table below), the gateway uses the kept passport until it expires. A final refusal
+  removes the kept passport at once.
 
 Each step writes an install audit event: `passport.key.create`, `passport.key.rotate` (with the reason
 `schedule`, `gateway_key` or `no_current`) and `passport.key.retire`. An event holds `kid` values, never key
